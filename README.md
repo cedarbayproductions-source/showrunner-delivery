@@ -76,7 +76,7 @@ Desktop deploy worker (`bc-0649df32`) can run the same steps once the clone + lo
 
 ## Password-protected deliveries
 
-- Owner sets an optional password at create (UI or API). Stored as **PBKDF2-SHA256** (120k iters) + random salt — never plaintext.  
+- Owner sets an optional password at create (UI or API). Stored as **PBKDF2-SHA256** (100k iters; Workers Web Crypto max) + random salt — never plaintext.  
 - Recipient `/d/{id}` shows a simple password gate before the file list.  
 - Unlock is rate-limited (8 attempts / 15 minutes per IP + delivery).  
 - After unlock: HttpOnly cookie for the page + **short-lived signed download tokens** (HMAC, ~15 min) on each Download URL.  

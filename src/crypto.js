@@ -3,7 +3,8 @@
  * Workers crypto.subtle only — no Node builtins.
  */
 
-const PBKDF2_ITERS = 120_000;
+// Cloudflare Workers Web Crypto caps PBKDF2 iterations at 100_000.
+const PBKDF2_ITERS = 100_000;
 const SALT_BYTES = 16;
 const HASH_BITS = 256;
 const TOKEN_TTL_MS = 15 * 60 * 1000;
