@@ -1,0 +1,18 @@
+{
+  "name": "showrunner-delivery",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "demo": "node scripts/local-demo.mjs",
+    "test": "node scripts/test-delivery-core.mjs && node scripts/test-multipart.mjs && node scripts/test-recipient.mjs && node scripts/test-owner-delete.mjs",
+    "test:multipart": "node scripts/test-multipart.mjs",
+    "test:recipient": "node scripts/test-recipient.mjs",
+    "deploy": "wrangler deploy",
+    "db:migrate:local": "wrangler d1 migrations apply showrunner-delivery --local",
+    "db:migrate": "wrangler d1 migrations apply showrunner-delivery --remote"
+  },
+  "devDependencies": {
+    "wrangler": "^4.42.0"
+  }
+}

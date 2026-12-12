@@ -1,0 +1,29 @@
+name = "showrunner-delivery"
+main = "src/index.js"
+compatibility_date = "2026-09-01"
+workers_dev = true
+preview_urls = false
+
+# Repo template: bindings commented. James keeps a local production wrangler.toml
+# (or stashes before pull) with real D1/R2 IDs — same convention as Cut Review.
+# Never leave live Workers on MOCK_MODE-only after smoke tests if you expected R2.
+[vars]
+MOCK_MODE = "1"
+# Optional gate for create / upload / delete (Bearer). Recipient /d/{id} stays open.
+# UPLOAD_SECRET is a wrangler secret, not a var:
+#   npx wrangler secret put UPLOAD_SECRET
+
+# Uncomment after `npx wrangler r2 bucket create showrunner-delivery-media`
+# [[r2_buckets]]
+# binding = "MEDIA"
+# bucket_name = "showrunner-delivery-media"
+
+# Uncomment after creating D1: `npx wrangler d1 create showrunner-delivery`
+# [[d1_databases]]
+# binding = "DB"
+# database_name = "showrunner-delivery"
+# database_id = "REPLACE_WITH_D1_DATABASE_ID"
+# migrations_dir = "migrations"
+
+# Do not commit production [[d1_databases]] / [[r2_buckets]] bindings here —
+# James keeps those in the local production wrangler.toml.
