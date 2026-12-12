@@ -227,6 +227,11 @@ const env = {
   __memoryMedia: new Map(),
   __mpu: new Map(),
 };
+if (process.env.OWNER_API_TOKEN) env.OWNER_API_TOKEN = process.env.OWNER_API_TOKEN;
+if (process.env.UPLOAD_SECRET) env.UPLOAD_SECRET = process.env.UPLOAD_SECRET;
+if (process.env.DOWNLOAD_TOKEN_SECRET) {
+  env.DOWNLOAD_TOKEN_SECRET = process.env.DOWNLOAD_TOKEN_SECRET;
+}
 
 const port = Number(process.env.PORT) || 8788;
 const server = http.createServer(async (req, res) => {

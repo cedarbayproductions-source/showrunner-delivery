@@ -10,14 +10,14 @@ UI matches the ShowRunner **Show Brief** look (dark charcoal canvas, gold `SHOWR
 
 | Route | Purpose |
 | --- | --- |
-| `/` | Owner home — create delivery (title, optional note / expiry / password), recent list |
-| `/o/{id}` | Owner page — drop multi-GB files (multipart + resume), copy `/d/{id}`, open counts, delete |
-| `/d/{id}` | Recipient — file list + Download (password gate when set) |
-| `/d/{id}/unlock` | POST password → HttpOnly unlock cookie + short-lived download tokens |
+| `/` | Owner home — sign in with **Password** (when locked), create delivery (title, optional note / expiry / share password), recent list |
+| `/o/{id}` | Owner page — Password (remembered in the browser), drop multi-GB files (multipart + resume), copy `/d/{id}`, open counts, delete |
+| `/d/{id}` | Recipient — file list + Download (share-password gate when set) |
+| `/d/{id}/unlock` | POST share password → HttpOnly unlock cookie + short-lived download tokens |
 | `/d/{id}/files/{fileId}/download` | Stream from R2 (requires unlock cookie or `?token=` when password-protected) |
-| `/api/v1/*` | Machine upload API (Bearer `OWNER_API_TOKEN`) for Cut Review / Mac helper |
+| `/api/v1/*` | Machine upload API (`OWNER_API_TOKEN`) for Cut Review / Mac helper |
 
-Ids are 32 hex chars (unguessable). Optional `UPLOAD_SECRET` / `OWNER_API_TOKEN` gates owner + machine APIs (same Bearer pattern as Cut Review).
+Ids are 32 hex chars (unguessable). When `OWNER_API_TOKEN` or `UPLOAD_SECRET` is set, the owner UI asks for a **Password** (saved in the browser) before create / upload / delete. Env var names stay the same.
 
 ## Quick local demo
 
@@ -57,8 +57,8 @@ npm install
 | --- | --- | --- |
 | D1 `DB` → database `showrunner-delivery` | `deploy.sh` or Dashboard | Yes |
 | R2 `MEDIA` → bucket `showrunner-delivery-media` | `deploy.sh` or Dashboard | Yes |
-| `OWNER_API_TOKEN` | `npx wrangler secret put OWNER_API_TOKEN` | Yes for machine API + locking owner APIs |
-| `UPLOAD_SECRET` | `npx wrangler secret put UPLOAD_SECRET` | Optional alias (if set and `OWNER_API_TOKEN` unset, used for Bearer) |
+| `OWNER_API_TOKEN` | `npx wrangler secret put OWNER_API_TOKEN` | Yes for machine API + owner UI Password |
+| `UPLOAD_SECRET` | `npx wrangler secret put UPLOAD_SECRET` | Optional alias if `OWNER_API_TOKEN` unset (same Password in the UI) |
 | `DOWNLOAD_TOKEN_SECRET` | `npx wrangler secret put DOWNLOAD_TOKEN_SECRET` | Recommended (HMAC for download tokens; falls back to API token) |
 | `MOCK_MODE` var | `wrangler.toml` `[vars]` | Demo default `"1"`; fine for R2-backed smoke — files always go to R2/multipart |
 
@@ -199,7 +199,7 @@ Cut Review / Mac helper can call this later to create a delivery, stream chunks,
 
 ## Owner browser API (same auth)
 
-When `OWNER_API_TOKEN` or `UPLOAD_SECRET` is set, send `Authorization: Bearer …` on:
+Owner UI: enter **Password** (remembered in the browser). Machine clients still send `Authorization: Bearer …` with the same secret value on:
 
 - `POST /api/deliveries` · `GET /api/deliveries`  
 - `POST /api/deliveries/{id}/files` · multipart on `/api/files/{fileId}/upload`  

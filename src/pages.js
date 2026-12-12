@@ -283,10 +283,16 @@ export function ownerHomePage({ deliveries = [], ownerSecretRequired = false } =
       </ul>`
     : `<p class="hint" id="empty-list">No deliveries yet. Create one below.</p>`;
 
-  const secretBlock = ownerSecretRequired
-    ? `<label class="field-label" for="owner-secret">Owner secret</label>
-       <input class="field" id="owner-secret" type="password" autocomplete="current-password" placeholder="UPLOAD_SECRET">
-       <p class="hint">Stored in this browser only. Same Bearer gate as Cut Review uploads.</p>`
+  const ownerPasswordBlock = ownerSecretRequired
+    ? `<p class="section-label">Sign in</p>
+       <div class="stack" style="margin-bottom:18px">
+         <div>
+           <label class="field-label" for="owner-password">Password</label>
+           <input class="field" id="owner-password" type="password" autocomplete="current-password" placeholder="Password">
+           <p class="hint">Saved in this browser only.</p>
+         </div>
+       </div>
+       <hr class="rule">`
     : "";
 
   const script = `
@@ -297,7 +303,7 @@ function ownerHeaders(json = true) {
   const headers = {};
   if (json) headers["content-type"] = "application/json";
   if (!secretRequired) return headers;
-  const secret = (document.getElementById("owner-secret")?.value || localStorage.getItem("srDeliverySecret") || "").trim();
+  const secret = (document.getElementById("owner-password")?.value || localStorage.getItem("srDeliverySecret") || "").trim();
   if (secret) {
     headers.Authorization = "Bearer " + secret;
     localStorage.setItem("srDeliverySecret", secret);
@@ -305,11 +311,17 @@ function ownerHeaders(json = true) {
   return headers;
 }
 
+function humanOwnerError(message) {
+  const raw = String(message || "");
+  if (/^unauthorized$/i.test(raw) || /HTTP 401/.test(raw)) return "Wrong password.";
+  return raw || "Something went wrong.";
+}
+
 async function readJson(res) {
   const text = await res.text();
   let body = {};
   try { body = JSON.parse(text || "{}"); } catch { /* ignore */ }
-  if (!res.ok) throw new Error(body.error || ("HTTP " + res.status));
+  if (!res.ok) throw new Error(humanOwnerError(body.error || ("HTTP " + res.status)));
   return body;
 }
 
@@ -333,14 +345,14 @@ form?.addEventListener("submit", async (e) => {
     }).then(readJson);
     location.href = created.ownerUrl || ("/o/" + created.id);
   } catch (error) {
-    if (errEl) errEl.textContent = error.message || "Could not create delivery.";
+    if (errEl) errEl.textContent = humanOwnerError(error.message) || "Could not create delivery.";
     go.disabled = false;
   }
 });
 
 const saved = localStorage.getItem("srDeliverySecret");
-const secretInput = document.getElementById("owner-secret");
-if (saved && secretInput) secretInput.value = saved;
+const passwordInput = document.getElementById("owner-password");
+if (saved && passwordInput) passwordInput.value = saved;
 `;
 
   return shell({
@@ -350,6 +362,8 @@ if (saved && secretInput) secretInput.value = saved;
       <h1 class="page-title">Delivery</h1>
       <p class="lede">Upload full-resolution files. Share one unguessable link. Recipients only see downloads — never review UI.</p>
 
+      ${ownerPasswordBlock}
+
       <p class="section-label">Recent</p>
       ${list}
 
@@ -357,7 +371,6 @@ if (saved && secretInput) secretInput.value = saved;
 
       <p class="section-label">New delivery</p>
       <form class="stack" id="create-form">
-        ${secretBlock}
         <div>
           <label class="field-label" for="title">Title</label>
           <input class="field" id="title" name="title" required maxlength="160" placeholder="LAUNCHPAD DELIVERY 12 12 26">
@@ -371,7 +384,7 @@ if (saved && secretInput) secretInput.value = saved;
           <input class="field" id="expires" name="expires" type="date">
         </div>
         <div>
-          <label class="field-label" for="password">Password (optional)</label>
+          <label class="field-label" for="password">Share password (optional)</label>
           <input class="field" id="password" name="password" type="password" autocomplete="new-password" maxlength="200" placeholder="Recipients must enter this">
         </div>
         <button type="submit" class="btn btn-primary" id="create-go">Create delivery</button>
@@ -402,6 +415,18 @@ export function ownerDeliveryPage({ delivery, files = [], ownerSecretRequired = 
       </div>
     </li>`).join("");
 
+  const ownerPasswordBlock = ownerSecretRequired
+    ? `<p class="section-label">Sign in</p>
+      <div class="stack" style="margin-bottom:18px">
+        <div>
+          <label class="field-label" for="owner-password">Password</label>
+          <input class="field" id="owner-password" type="password" autocomplete="current-password" placeholder="Password">
+          <p class="hint">Saved in this browser only.</p>
+        </div>
+      </div>
+      <hr class="rule">`
+    : "";
+
   const script = `
 const deliveryId = ${JSON.stringify(id)};
 const PART_SIZE = ${PART_SIZE};
@@ -415,12 +440,21 @@ const statusEl = document.getElementById("upload-status");
 const errEl = document.getElementById("upload-error");
 const deleteBtn = document.getElementById("delete-delivery");
 
+function humanOwnerError(message) {
+  const raw = String(message || "");
+  if (/^unauthorized$/i.test(raw) || /HTTP 401/.test(raw)) return "Wrong password.";
+  return raw || "Something went wrong.";
+}
+
 function ownerHeaders(json = true) {
   const headers = {};
   if (json) headers["content-type"] = "application/json";
   if (!secretRequired) return headers;
-  const secret = (localStorage.getItem("srDeliverySecret") || "").trim();
-  if (secret) headers.Authorization = "Bearer " + secret;
+  const secret = (document.getElementById("owner-password")?.value || localStorage.getItem("srDeliverySecret") || "").trim();
+  if (secret) {
+    headers.Authorization = "Bearer " + secret;
+    localStorage.setItem("srDeliverySecret", secret);
+  }
   return headers;
 }
 
@@ -428,9 +462,14 @@ async function readJson(res) {
   const text = await res.text();
   let body = {};
   try { body = JSON.parse(text || "{}"); } catch { /* ignore */ }
-  if (!res.ok) throw new Error(body.error || ("HTTP " + res.status));
+  if (!res.ok) throw new Error(humanOwnerError(body.error || ("HTTP " + res.status)));
   return body;
 }
+
+const saved = localStorage.getItem("srDeliverySecret");
+const passwordInput = document.getElementById("owner-password");
+if (saved && passwordInput) passwordInput.value = saved;
+
 
 function resumeKey(file) {
   return "srDeliveryMpu:" + deliveryId + ":" + file.name + ":" + file.size + ":" + (file.lastModified || 0);
@@ -545,7 +584,8 @@ async function uploadOne(file) {
           let body = {};
           try { body = JSON.parse(xhr.responseText || "{}"); } catch { /* ignore */ }
           if (xhr.status >= 200 && xhr.status < 300) resolve(body);
-          else reject(new Error(body.error || ("Part failed (" + xhr.status + ").")));
+          else if (xhr.status === 401) reject(new Error("Wrong password."));
+          else reject(new Error(humanOwnerError(body.error) || ("Part failed (" + xhr.status + ").")));
         };
         xhr.onerror = () => reject(new Error("Network error during upload."));
         xhr.send(slice);
@@ -630,7 +670,7 @@ deleteBtn?.addEventListener("click", async () => {
     }).then(readJson);
     location.href = "/";
   } catch (error) {
-    if (errEl) errEl.textContent = error.message || "Delete failed.";
+    if (errEl) errEl.textContent = humanOwnerError(error.message) || "Delete failed.";
     deleteBtn.disabled = false;
   }
 });
@@ -641,7 +681,7 @@ deleteBtn?.addEventListener("click", async () => {
     body: `
       <p class="kicker">Showrunner</p>
       <h1 class="page-title">${escapeHtml(delivery.title || "Delivery")}</h1>
-      <p class="lede">${delivery.note ? escapeHtml(delivery.note) : "Owner page — upload files and copy the share link."}</p>
+      <p class="lede">${delivery.note ? escapeHtml(delivery.note) : "Upload files and copy the share link."}</p>
       <div class="stat">
         <span><strong>${escapeHtml(opened)}</strong></span>
         <span>${escapeHtml(expires)}</span>
@@ -650,6 +690,8 @@ deleteBtn?.addEventListener("click", async () => {
       </div>
 
       <hr class="rule">
+
+      ${ownerPasswordBlock}
 
       <p class="section-label">Share link</p>
       <div class="link-box">

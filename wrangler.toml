@@ -9,8 +9,9 @@ preview_urls = false
 # Never leave live Workers on MOCK_MODE-only after smoke tests if you expected R2.
 [vars]
 MOCK_MODE = "1"
-# Optional gate for create / upload / delete (Bearer). Recipient /d/{id} stays open.
-# UPLOAD_SECRET is a wrangler secret, not a var:
+# Optional gate for create / upload / delete. Owner UI labels this Password.
+# Prefer OWNER_API_TOKEN; UPLOAD_SECRET is an optional alias. Recipient /d/{id} stays open.
+#   npx wrangler secret put OWNER_API_TOKEN
 #   npx wrangler secret put UPLOAD_SECRET
 
 # Uncomment after `npx wrangler r2 bucket create showrunner-delivery-media`

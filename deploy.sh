@@ -85,8 +85,8 @@ fi
 
 echo
 echo "Secrets (set once — do not commit):"
-echo "  npx wrangler secret put OWNER_API_TOKEN         # machine upload API + owner Bearer"
-echo "  npx wrangler secret put UPLOAD_SECRET           # optional alias for owner Bearer (Cut Review style)"
+echo "  npx wrangler secret put OWNER_API_TOKEN         # machine API + owner UI Password"
+echo "  npx wrangler secret put UPLOAD_SECRET           # optional alias (same Password in the UI)"
 echo "  npx wrangler secret put DOWNLOAD_TOKEN_SECRET   # HMAC for short-lived download tokens (recommended)"
 echo
 echo "Keep D1/R2 bindings in your local production wrangler.toml; repo template stays commented."
