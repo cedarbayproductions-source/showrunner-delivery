@@ -53,8 +53,9 @@ async function startDemoWithSecret() {
     const html = await fetch(base + "/").then((r) => r.text());
     assert.doesNotMatch(html, /Owner secret/i);
     assert.doesNotMatch(html, /for="owner-password"/);
-    // Share password field still present on create form
+    // Share password still present on home upload form
     assert.match(html, /Share password \(optional\)/i);
+    assert.match(html, /id="home-drop"/);
   } finally {
     stop();
   }

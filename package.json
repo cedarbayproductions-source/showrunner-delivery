@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "wrangler dev",
     "demo": "node scripts/local-demo.mjs",
-    "test": "node scripts/test-delivery-core.mjs && node scripts/test-multipart.mjs && node scripts/test-recipient.mjs && node scripts/test-owner-delete.mjs && node scripts/test-owner-password-label.mjs",
+    "test": "node scripts/test-delivery-core.mjs && node scripts/test-multipart.mjs && node scripts/test-recipient.mjs && node scripts/test-owner-delete.mjs && node scripts/test-owner-password-label.mjs && node scripts/test-home-drop-upload.mjs",
     "test:multipart": "node scripts/test-multipart.mjs",
     "test:recipient": "node scripts/test-recipient.mjs",
     "deploy": "wrangler deploy",

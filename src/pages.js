@@ -281,7 +281,7 @@ export function ownerHomePage({ deliveries = [], ownerSecretRequired = false } =
             </a>
           </li>`).join("")}
       </ul>`
-    : `<p class="hint" id="empty-list">No deliveries yet. Create one below.</p>`;
+    : `<p class="hint" id="empty-list">No deliveries yet. Drop files above.</p>`;
 
   const ownerPasswordBlock = ownerSecretRequired
     ? `<p class="section-label">Sign in</p>
@@ -298,6 +298,17 @@ export function ownerHomePage({ deliveries = [], ownerSecretRequired = false } =
   const script = `
 const PART_SIZE = ${PART_SIZE};
 const secretRequired = ${ownerSecretRequired ? "true" : "false"};
+const drop = document.getElementById("home-drop");
+const fileInput = document.getElementById("home-file-input");
+const errEl = document.getElementById("home-upload-error");
+const statusEl = document.getElementById("home-upload-status");
+const progressWrap = document.getElementById("home-progress-wrap");
+const progressBar = document.getElementById("home-progress-bar");
+const fileList = document.getElementById("home-upload-list");
+const doneBox = document.getElementById("home-done");
+const shareInput = document.getElementById("home-share-url");
+const copyBtn = document.getElementById("home-copy-share");
+const manageLink = document.getElementById("home-manage");
 
 function ownerHeaders(json = true) {
   const headers = {};
@@ -325,28 +336,244 @@ async function readJson(res) {
   return body;
 }
 
-const form = document.getElementById("create-form");
-const errEl = document.getElementById("create-error");
-const go = document.getElementById("create-go");
+function formatBytesClient(n) {
+  const bytes = Number(n) || 0;
+  if (bytes < 1024) return bytes + " B";
+  const units = ["KB", "MB", "GB", "TB"];
+  let v = bytes / 1024;
+  let i = 0;
+  while (v >= 1024 && i < units.length - 1) { v /= 1024; i += 1; }
+  const digits = v >= 100 ? 0 : v >= 10 ? 1 : 2;
+  return v.toFixed(digits) + " " + units[i];
+}
 
-form?.addEventListener("submit", async (e) => {
-  e.preventDefault();
-  if (errEl) errEl.textContent = "";
-  go.disabled = true;
+function titleFromFilename(name) {
+  return String(name || "").replace(/\\.[^.]+$/, "").replace(/[_-]+/g, " ").trim() || name || "Delivery";
+}
+
+function setOverallProgress(pct) {
+  if (progressWrap) progressWrap.hidden = false;
+  if (progressBar) progressBar.style.width = Math.max(0, Math.min(100, pct)) + "%";
+}
+
+function resumeKey(deliveryId, file) {
+  return "srDeliveryMpu:" + deliveryId + ":" + file.name + ":" + file.size + ":" + (file.lastModified || 0);
+}
+function loadResume(deliveryId, file) {
+  try { return JSON.parse(localStorage.getItem(resumeKey(deliveryId, file)) || "null"); } catch { return null; }
+}
+function saveResume(deliveryId, file, state) {
+  localStorage.setItem(resumeKey(deliveryId, file), JSON.stringify(state));
+}
+function clearResume(deliveryId, file) {
+  localStorage.removeItem(resumeKey(deliveryId, file));
+}
+
+function addUploadRow(file) {
+  const li = document.createElement("li");
+  li.className = "file-row";
+  li.innerHTML = '<div class="file-meta"><div class="file-name"></div><div class="file-sub"></div></div><div class="progress" aria-hidden="true"><span></span></div>';
+  li.querySelector(".file-name").textContent = file.name;
+  li.querySelector(".file-sub").textContent = formatBytesClient(file.size) + " · Waiting";
+  fileList.appendChild(li);
+  return {
+    setProgress(pct) {
+      const bar = li.querySelector(".progress > span");
+      if (bar) bar.style.width = Math.max(0, Math.min(100, pct)) + "%";
+    },
+    setSub(text) {
+      const sub = li.querySelector(".file-sub");
+      if (sub) sub.textContent = text;
+    },
+  };
+}
+
+async function uploadOne(deliveryId, file, onFileProgress) {
+  const row = addUploadRow(file);
+  row.setSub(formatBytesClient(file.size) + " · Starting");
+  const created = await fetch("/api/deliveries/" + deliveryId + "/files", {
+    method: "POST",
+    headers: ownerHeaders(true),
+    body: JSON.stringify({
+      filename: file.name,
+      fileBytes: file.size,
+      contentType: file.type || "application/octet-stream",
+    }),
+  }).then(readJson);
+
+  const uploadURL = created.uploadURL.startsWith("http")
+    ? created.uploadURL
+    : new URL(created.uploadURL, location.origin).toString();
+
+  let resume = loadResume(deliveryId, file);
+  let uploadId = resume?.uploadId || null;
+  let parts = Array.isArray(resume?.parts) ? resume.parts.slice() : [];
+  let nextPart = parts.length ? Math.max(...parts.map((p) => p.partNumber)) + 1 : 1;
+  let offset = (nextPart - 1) * PART_SIZE;
+  if (offset > file.size) {
+    offset = 0;
+    nextPart = 1;
+    parts = [];
+    uploadId = null;
+  }
+
+  if (!uploadId) {
+    const mpu = await fetch(
+      uploadURL + "?action=mpu-create&fileBytes=" + encodeURIComponent(String(file.size))
+        + "&contentType=" + encodeURIComponent(file.type || "application/octet-stream"),
+      { method: "POST", headers: ownerHeaders(false) },
+    ).then(readJson);
+    uploadId = mpu.uploadId;
+    if (!uploadId) throw new Error("Multipart upload did not start.");
+    parts = [];
+    nextPart = 1;
+    offset = 0;
+    saveResume(deliveryId, file, { uploadId, fileId: created.fileId, parts });
+  } else {
+    row.setSub(formatBytesClient(file.size) + " · Resuming part " + nextPart);
+  }
+
   try {
-    const title = document.getElementById("title").value.trim();
-    const note = document.getElementById("note").value.trim();
-    const expiresAt = document.getElementById("expires").value;
-    const password = document.getElementById("password").value;
+    while (offset < file.size) {
+      const end = Math.min(offset + PART_SIZE, file.size);
+      const slice = file.slice(offset, end);
+      const partUrl = uploadURL
+        + "?action=mpu-uploadpart&uploadId=" + encodeURIComponent(uploadId)
+        + "&partNumber=" + String(nextPart);
+      const uploaded = await new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open("PUT", partUrl);
+        xhr.setRequestHeader("content-type", "application/octet-stream");
+        const auth = ownerHeaders(false).Authorization;
+        if (auth) xhr.setRequestHeader("Authorization", auth);
+        xhr.upload.onprogress = (e) => {
+          if (!e.lengthComputable) return;
+          const loaded = offset + e.loaded;
+          const pct = (loaded / file.size) * 100;
+          row.setProgress(pct);
+          row.setSub(formatBytesClient(file.size) + " · " + Math.floor(pct) + "%");
+          if (onFileProgress) onFileProgress(loaded / file.size);
+        };
+        xhr.onload = () => {
+          let body = {};
+          try { body = JSON.parse(xhr.responseText || "{}"); } catch { /* ignore */ }
+          if (xhr.status >= 200 && xhr.status < 300) resolve(body);
+          else if (xhr.status === 401) reject(new Error("Wrong password."));
+          else reject(new Error(humanOwnerError(body.error) || ("Part failed (" + xhr.status + ").")));
+        };
+        xhr.onerror = () => reject(new Error("Network error during upload."));
+        xhr.send(slice);
+      });
+      parts.push({ partNumber: uploaded.partNumber || nextPart, etag: uploaded.etag });
+      saveResume(deliveryId, file, { uploadId, fileId: created.fileId, parts });
+      offset = end;
+      nextPart += 1;
+      row.setProgress((offset / file.size) * 100);
+      if (onFileProgress) onFileProgress(offset / file.size);
+    }
+
+    await fetch(
+      uploadURL + "?action=mpu-complete&uploadId=" + encodeURIComponent(uploadId),
+      {
+        method: "POST",
+        headers: ownerHeaders(true),
+        body: JSON.stringify({ parts }),
+      },
+    ).then(readJson);
+    clearResume(deliveryId, file);
+    row.setProgress(100);
+    row.setSub(formatBytesClient(file.size) + " · Ready");
+  } catch (error) {
+    try {
+      await fetch(
+        uploadURL + "?action=mpu-abort&uploadId=" + encodeURIComponent(uploadId),
+        { method: "DELETE", headers: ownerHeaders(false) },
+      );
+    } catch { /* keep resume for retry */ }
+    throw error;
+  }
+}
+
+let busy = false;
+async function handleFiles(fileListLike) {
+  const files = [...fileListLike];
+  if (!files.length || busy) return;
+  busy = true;
+  if (errEl) errEl.textContent = "";
+  if (doneBox) doneBox.hidden = true;
+  fileList.innerHTML = "";
+  setOverallProgress(2);
+  if (statusEl) statusEl.textContent = "Creating delivery…";
+
+  try {
+    const titleInput = (document.getElementById("title")?.value || "").trim();
+    const sharePassword = document.getElementById("share-password")?.value || "";
+    const title = titleInput || titleFromFilename(files[0].name);
     const created = await fetch("/api/deliveries", {
       method: "POST",
       headers: ownerHeaders(true),
-      body: JSON.stringify({ title, note, expiresAt: expiresAt || null, password: password || null }),
+      body: JSON.stringify({
+        title,
+        password: sharePassword || null,
+      }),
     }).then(readJson);
-    location.href = created.ownerUrl || ("/o/" + created.id);
+    const deliveryId = created.id;
+    if (!deliveryId) throw new Error("Delivery was not created.");
+
+    if (statusEl) {
+      statusEl.textContent = "Uploading " + files.length + " file" + (files.length === 1 ? "" : "s") + "…";
+    }
+
+    for (let i = 0; i < files.length; i++) {
+      await uploadOne(deliveryId, files[i], (fileFrac) => {
+        const overall = ((i + fileFrac) / files.length) * 100;
+        setOverallProgress(Math.max(4, overall));
+      });
+      setOverallProgress(((i + 1) / files.length) * 100);
+    }
+
+    setOverallProgress(100);
+    if (statusEl) statusEl.textContent = "Ready to share.";
+    if (shareInput) shareInput.value = created.shareUrl || (location.origin + "/d/" + deliveryId);
+    if (manageLink) {
+      manageLink.href = created.ownerUrl || ("/o/" + deliveryId);
+      manageLink.hidden = false;
+    }
+    if (doneBox) doneBox.hidden = false;
   } catch (error) {
-    if (errEl) errEl.textContent = humanOwnerError(error.message) || "Could not create delivery.";
-    go.disabled = false;
+    if (errEl) errEl.textContent = humanOwnerError(error.message) || "Upload failed.";
+    if (statusEl) statusEl.textContent = "Paused — drop again to resume unfinished parts.";
+  } finally {
+    busy = false;
+    if (fileInput) fileInput.value = "";
+  }
+}
+
+drop?.addEventListener("dragenter", (e) => { e.preventDefault(); drop.classList.add("is-hot"); });
+drop?.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("is-hot"); });
+drop?.addEventListener("dragleave", () => drop.classList.remove("is-hot"));
+drop?.addEventListener("drop", (e) => {
+  e.preventDefault();
+  drop.classList.remove("is-hot");
+  handleFiles(e.dataTransfer?.files || []);
+});
+drop?.addEventListener("click", () => fileInput?.click());
+drop?.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" || e.key === " ") {
+    e.preventDefault();
+    fileInput?.click();
+  }
+});
+fileInput?.addEventListener("change", () => handleFiles(fileInput.files || []));
+
+copyBtn?.addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText(shareInput.value);
+    copyBtn.textContent = "Copied";
+    setTimeout(() => { copyBtn.textContent = "Copy share link"; }, 1200);
+  } catch {
+    shareInput.select();
+    document.execCommand("copy");
   }
 });
 
@@ -360,36 +587,47 @@ if (saved && passwordInput) passwordInput.value = saved;
     body: `
       <p class="kicker">Showrunner</p>
       <h1 class="page-title">Delivery</h1>
-      <p class="lede">Upload full-resolution files. Share one unguessable link. Recipients only see downloads — never review UI.</p>
+      <p class="lede">Drop full-resolution files here. Get one unguessable link. Recipients only see downloads — never review UI.</p>
 
       ${ownerPasswordBlock}
 
-      <p class="section-label">Recent</p>
-      ${list}
+      <p class="section-label">Upload</p>
+      <div class="stack">
+        <div>
+          <label class="field-label" for="title">Title (optional)</label>
+          <input class="field" id="title" name="title" maxlength="160" placeholder="Defaults to the first filename">
+        </div>
+        <div>
+          <label class="field-label" for="share-password">Share password (optional)</label>
+          <input class="field" id="share-password" name="share-password" type="password" autocomplete="new-password" maxlength="200" placeholder="Recipients must enter this">
+        </div>
+        <div class="drop" id="home-drop" role="button" tabindex="0">
+          <strong>Drop files here</strong>
+          Tap to choose · multi-GB via multipart · resume on drop
+        </div>
+        <input type="file" id="home-file-input" multiple hidden>
+        <div id="home-progress-wrap" hidden>
+          <div class="progress" aria-hidden="true"><span id="home-progress-bar"></span></div>
+        </div>
+        <p class="hint" id="home-upload-status"></p>
+        <p class="error" id="home-upload-error"></p>
+        <ul class="file-list" id="home-upload-list"></ul>
+        <div id="home-done" hidden class="stack">
+          <p class="section-label">Share link</p>
+          <div class="link-box">
+            <input class="field" id="home-share-url" readonly>
+            <div class="actions row">
+              <button type="button" class="btn btn-primary" id="home-copy-share">Copy share link</button>
+              <a class="btn btn-secondary" id="home-manage" href="#">Manage delivery</a>
+            </div>
+          </div>
+        </div>
+      </div>
 
       <hr class="rule">
 
-      <p class="section-label">New delivery</p>
-      <form class="stack" id="create-form">
-        <div>
-          <label class="field-label" for="title">Title</label>
-          <input class="field" id="title" name="title" required maxlength="160" placeholder="LAUNCHPAD DELIVERY 12 12 26">
-        </div>
-        <div>
-          <label class="field-label" for="note">Note (optional)</label>
-          <textarea class="field" id="note" name="note" maxlength="4000" placeholder="For mastering / archive — full res"></textarea>
-        </div>
-        <div>
-          <label class="field-label" for="expires">Expires (optional)</label>
-          <input class="field" id="expires" name="expires" type="date">
-        </div>
-        <div>
-          <label class="field-label" for="password">Share password (optional)</label>
-          <input class="field" id="password" name="password" type="password" autocomplete="new-password" maxlength="200" placeholder="Recipients must enter this">
-        </div>
-        <button type="submit" class="btn btn-primary" id="create-go">Create delivery</button>
-        <p class="error" id="create-error"></p>
-      </form>
+      <p class="section-label">Recent</p>
+      ${list}
     `,
     script,
   });

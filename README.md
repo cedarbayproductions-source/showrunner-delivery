@@ -10,7 +10,7 @@ UI matches the ShowRunner **Show Brief** look (dark charcoal canvas, gold `SHOWR
 
 | Route | Purpose |
 | --- | --- |
-| `/` | Owner home — sign in with **Password** (when locked), create delivery (title, optional note / expiry / share password), recent list |
+| `/` | Owner home — sign in with **Password** (when locked), **drop/pick files** (chunked upload + progress), optional title + share password, copy `/d/{id}` when done, recent list |
 | `/o/{id}` | Owner page — Password (remembered in the browser), drop multi-GB files (multipart + resume), copy `/d/{id}`, open counts, delete |
 | `/d/{id}` | Recipient — file list + Download (share-password gate when set) |
 | `/d/{id}/unlock` | POST share password → HttpOnly unlock cookie + short-lived download tokens |
