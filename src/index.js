@@ -445,7 +445,8 @@ async function handleMultipart(request, env, fileId, url) {
         return json({ partNumber: uploaded.partNumber, etag: uploaded.etag });
       } catch (error) {
         const message = error instanceof Error ? error.message : "Part upload failed.";
-        return json({ error: message }, 400);
+        const transient = /timeout|temporar|network|503|429|ECONNRESET/i.test(message);
+        return json({ error: message }, transient ? 503 : 400);
       }
     }
 

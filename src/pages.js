@@ -1,4 +1,7 @@
 import { escapeHtml, formatBytes, PART_SIZE } from "./ids.js";
+import { multipartBrowserHelpersSource } from "./multipart-browser.js";
+
+const MULTIPART_HELPERS = multipartBrowserHelpersSource();
 
 const THEME_CSS = `
   :root {
@@ -298,6 +301,7 @@ export function ownerHomePage({ deliveries = [], ownerSecretRequired = false } =
   const script = `
 const PART_SIZE = ${PART_SIZE};
 const secretRequired = ${ownerSecretRequired ? "true" : "false"};
+const ACTIVE_KEY = "srDeliveryActive";
 const drop = document.getElementById("home-drop");
 const fileInput = document.getElementById("home-file-input");
 const errEl = document.getElementById("home-upload-error");
@@ -310,6 +314,8 @@ const shareInput = document.getElementById("home-share-url");
 const copyBtn = document.getElementById("home-copy-share");
 const manageLink = document.getElementById("home-manage");
 
+${MULTIPART_HELPERS}
+
 function ownerHeaders(json = true) {
   const headers = {};
   if (json) headers["content-type"] = "application/json";
@@ -320,6 +326,10 @@ function ownerHeaders(json = true) {
     localStorage.setItem("srDeliverySecret", secret);
   }
   return headers;
+}
+
+function getAuthHeader() {
+  return ownerHeaders(false).Authorization || "";
 }
 
 function humanOwnerError(message) {
@@ -356,17 +366,17 @@ function setOverallProgress(pct) {
   if (progressBar) progressBar.style.width = Math.max(0, Math.min(100, pct)) + "%";
 }
 
-function resumeKey(deliveryId, file) {
-  return "srDeliveryMpu:" + deliveryId + ":" + file.name + ":" + file.size + ":" + (file.lastModified || 0);
+function filePrint(f) {
+  return f.name + ":" + f.size + ":" + (f.lastModified || 0);
 }
-function loadResume(deliveryId, file) {
-  try { return JSON.parse(localStorage.getItem(resumeKey(deliveryId, file)) || "null"); } catch { return null; }
+function loadActive() {
+  try { return JSON.parse(sessionStorage.getItem(ACTIVE_KEY) || "null"); } catch { return null; }
 }
-function saveResume(deliveryId, file, state) {
-  localStorage.setItem(resumeKey(deliveryId, file), JSON.stringify(state));
+function saveActive(state) {
+  sessionStorage.setItem(ACTIVE_KEY, JSON.stringify(state));
 }
-function clearResume(deliveryId, file) {
-  localStorage.removeItem(resumeKey(deliveryId, file));
+function clearActive() {
+  sessionStorage.removeItem(ACTIVE_KEY);
 }
 
 function addUploadRow(file) {
@@ -388,112 +398,6 @@ function addUploadRow(file) {
   };
 }
 
-async function uploadOne(deliveryId, file, onFileProgress) {
-  const row = addUploadRow(file);
-  row.setSub(formatBytesClient(file.size) + " · Starting");
-  const created = await fetch("/api/deliveries/" + deliveryId + "/files", {
-    method: "POST",
-    headers: ownerHeaders(true),
-    body: JSON.stringify({
-      filename: file.name,
-      fileBytes: file.size,
-      contentType: file.type || "application/octet-stream",
-    }),
-  }).then(readJson);
-
-  const uploadURL = created.uploadURL.startsWith("http")
-    ? created.uploadURL
-    : new URL(created.uploadURL, location.origin).toString();
-
-  let resume = loadResume(deliveryId, file);
-  let uploadId = resume?.uploadId || null;
-  let parts = Array.isArray(resume?.parts) ? resume.parts.slice() : [];
-  let nextPart = parts.length ? Math.max(...parts.map((p) => p.partNumber)) + 1 : 1;
-  let offset = (nextPart - 1) * PART_SIZE;
-  if (offset > file.size) {
-    offset = 0;
-    nextPart = 1;
-    parts = [];
-    uploadId = null;
-  }
-
-  if (!uploadId) {
-    const mpu = await fetch(
-      uploadURL + "?action=mpu-create&fileBytes=" + encodeURIComponent(String(file.size))
-        + "&contentType=" + encodeURIComponent(file.type || "application/octet-stream"),
-      { method: "POST", headers: ownerHeaders(false) },
-    ).then(readJson);
-    uploadId = mpu.uploadId;
-    if (!uploadId) throw new Error("Multipart upload did not start.");
-    parts = [];
-    nextPart = 1;
-    offset = 0;
-    saveResume(deliveryId, file, { uploadId, fileId: created.fileId, parts });
-  } else {
-    row.setSub(formatBytesClient(file.size) + " · Resuming part " + nextPart);
-  }
-
-  try {
-    while (offset < file.size) {
-      const end = Math.min(offset + PART_SIZE, file.size);
-      const slice = file.slice(offset, end);
-      const partUrl = uploadURL
-        + "?action=mpu-uploadpart&uploadId=" + encodeURIComponent(uploadId)
-        + "&partNumber=" + String(nextPart);
-      const uploaded = await new Promise((resolve, reject) => {
-        const xhr = new XMLHttpRequest();
-        xhr.open("PUT", partUrl);
-        xhr.setRequestHeader("content-type", "application/octet-stream");
-        const auth = ownerHeaders(false).Authorization;
-        if (auth) xhr.setRequestHeader("Authorization", auth);
-        xhr.upload.onprogress = (e) => {
-          if (!e.lengthComputable) return;
-          const loaded = offset + e.loaded;
-          const pct = (loaded / file.size) * 100;
-          row.setProgress(pct);
-          row.setSub(formatBytesClient(file.size) + " · " + Math.floor(pct) + "%");
-          if (onFileProgress) onFileProgress(loaded / file.size);
-        };
-        xhr.onload = () => {
-          let body = {};
-          try { body = JSON.parse(xhr.responseText || "{}"); } catch { /* ignore */ }
-          if (xhr.status >= 200 && xhr.status < 300) resolve(body);
-          else if (xhr.status === 401) reject(new Error("Wrong password."));
-          else reject(new Error(humanOwnerError(body.error) || ("Part failed (" + xhr.status + ").")));
-        };
-        xhr.onerror = () => reject(new Error("Network error during upload."));
-        xhr.send(slice);
-      });
-      parts.push({ partNumber: uploaded.partNumber || nextPart, etag: uploaded.etag });
-      saveResume(deliveryId, file, { uploadId, fileId: created.fileId, parts });
-      offset = end;
-      nextPart += 1;
-      row.setProgress((offset / file.size) * 100);
-      if (onFileProgress) onFileProgress(offset / file.size);
-    }
-
-    await fetch(
-      uploadURL + "?action=mpu-complete&uploadId=" + encodeURIComponent(uploadId),
-      {
-        method: "POST",
-        headers: ownerHeaders(true),
-        body: JSON.stringify({ parts }),
-      },
-    ).then(readJson);
-    clearResume(deliveryId, file);
-    row.setProgress(100);
-    row.setSub(formatBytesClient(file.size) + " · Ready");
-  } catch (error) {
-    try {
-      await fetch(
-        uploadURL + "?action=mpu-abort&uploadId=" + encodeURIComponent(uploadId),
-        { method: "DELETE", headers: ownerHeaders(false) },
-      );
-    } catch { /* keep resume for retry */ }
-    throw error;
-  }
-}
-
 let busy = false;
 async function handleFiles(fileListLike) {
   const files = [...fileListLike];
@@ -503,46 +407,89 @@ async function handleFiles(fileListLike) {
   if (doneBox) doneBox.hidden = true;
   fileList.innerHTML = "";
   setOverallProgress(2);
-  if (statusEl) statusEl.textContent = "Creating delivery…";
 
   try {
-    const titleInput = (document.getElementById("title")?.value || "").trim();
-    const sharePassword = document.getElementById("share-password")?.value || "";
-    const title = titleInput || titleFromFilename(files[0].name);
-    const created = await fetch("/api/deliveries", {
-      method: "POST",
-      headers: ownerHeaders(true),
-      body: JSON.stringify({
-        title,
-        password: sharePassword || null,
-      }),
-    }).then(readJson);
-    const deliveryId = created.id;
-    if (!deliveryId) throw new Error("Delivery was not created.");
+    const prints = files.map(filePrint).sort().join("|");
+    const active = loadActive();
+    const canResume = Boolean(
+      active
+      && active.prints === prints
+      && active.deliveryId
+      && files.some((f) => loadResumeFor(active.deliveryId, f)?.uploadId),
+    );
+
+    let deliveryId;
+    let shareUrl;
+    let ownerUrl;
+    if (canResume) {
+      deliveryId = active.deliveryId;
+      shareUrl = active.shareUrl;
+      ownerUrl = active.ownerUrl;
+      if (statusEl) statusEl.textContent = "Resuming upload…";
+    } else {
+      if (statusEl) statusEl.textContent = "Creating delivery…";
+      const titleInput = (document.getElementById("title")?.value || "").trim();
+      const sharePassword = document.getElementById("share-password")?.value || "";
+      const title = titleInput || titleFromFilename(files[0].name);
+      const created = await fetch("/api/deliveries", {
+        method: "POST",
+        headers: ownerHeaders(true),
+        body: JSON.stringify({
+          title,
+          password: sharePassword || null,
+        }),
+      }).then(readJson);
+      deliveryId = created.id;
+      if (!deliveryId) throw new Error("Delivery was not created.");
+      shareUrl = created.shareUrl || (location.origin + "/d/" + deliveryId);
+      ownerUrl = created.ownerUrl || ("/o/" + deliveryId);
+      saveActive({ deliveryId, shareUrl, ownerUrl, prints });
+    }
 
     if (statusEl) {
       statusEl.textContent = "Uploading " + files.length + " file" + (files.length === 1 ? "" : "s") + "…";
     }
 
     for (let i = 0; i < files.length; i++) {
-      await uploadOne(deliveryId, files[i], (fileFrac) => {
-        const overall = ((i + fileFrac) / files.length) * 100;
-        setOverallProgress(Math.max(4, overall));
+      const file = files[i];
+      const row = addUploadRow(file);
+      await uploadFileMultipart({
+        deliveryId,
+        file,
+        partSize: PART_SIZE,
+        getAuthHeader,
+        readJson,
+        onProgress: (frac) => {
+          const pct = frac * 100;
+          row.setProgress(pct);
+          row.setSub(formatBytesClient(file.size) + " · " + Math.floor(pct) + "%");
+          setOverallProgress(((i + frac) / files.length) * 100);
+        },
+        onStatus: (text) => {
+          row.setSub(formatBytesClient(file.size) + " · " + text);
+          if (statusEl) statusEl.textContent = file.name + ": " + text;
+        },
       });
+      row.setProgress(100);
+      row.setSub(formatBytesClient(file.size) + " · Ready");
       setOverallProgress(((i + 1) / files.length) * 100);
     }
 
+    clearActive();
     setOverallProgress(100);
     if (statusEl) statusEl.textContent = "Ready to share.";
-    if (shareInput) shareInput.value = created.shareUrl || (location.origin + "/d/" + deliveryId);
+    if (shareInput) shareInput.value = shareUrl;
     if (manageLink) {
-      manageLink.href = created.ownerUrl || ("/o/" + deliveryId);
+      manageLink.href = ownerUrl;
       manageLink.hidden = false;
     }
     if (doneBox) doneBox.hidden = false;
   } catch (error) {
-    if (errEl) errEl.textContent = humanOwnerError(error.message) || "Upload failed.";
-    if (statusEl) statusEl.textContent = "Paused — drop again to resume unfinished parts.";
+    const reason = humanOwnerError(error.message) || "Upload failed.";
+    if (errEl) errEl.textContent = reason;
+    if (statusEl) {
+      statusEl.textContent = reason + " — drop the same files again to resume (multipart kept).";
+    }
   } finally {
     busy = false;
     if (fileInput) fileInput.value = "";
@@ -678,6 +625,8 @@ const statusEl = document.getElementById("upload-status");
 const errEl = document.getElementById("upload-error");
 const deleteBtn = document.getElementById("delete-delivery");
 
+${MULTIPART_HELPERS}
+
 function humanOwnerError(message) {
   const raw = String(message || "");
   if (/^unauthorized$/i.test(raw) || /HTTP 401/.test(raw)) return "Wrong password.";
@@ -696,6 +645,10 @@ function ownerHeaders(json = true) {
   return headers;
 }
 
+function getAuthHeader() {
+  return ownerHeaders(false).Authorization || "";
+}
+
 async function readJson(res) {
   const text = await res.text();
   let body = {};
@@ -707,21 +660,6 @@ async function readJson(res) {
 const saved = localStorage.getItem("srDeliverySecret");
 const passwordInput = document.getElementById("owner-password");
 if (saved && passwordInput) passwordInput.value = saved;
-
-
-function resumeKey(file) {
-  return "srDeliveryMpu:" + deliveryId + ":" + file.name + ":" + file.size + ":" + (file.lastModified || 0);
-}
-
-function loadResume(file) {
-  try { return JSON.parse(localStorage.getItem(resumeKey(file)) || "null"); } catch { return null; }
-}
-function saveResume(file, state) {
-  localStorage.setItem(resumeKey(file), JSON.stringify(state));
-}
-function clearResume(file) {
-  localStorage.removeItem(resumeKey(file));
-}
 
 function addUploadRow(file) {
   const li = document.createElement("li");
@@ -753,121 +691,38 @@ function formatBytesClient(n) {
   return v.toFixed(digits) + " " + units[i];
 }
 
-async function uploadOne(file) {
-  const row = addUploadRow(file);
-  row.setSub(formatBytesClient(file.size) + " · Starting");
-  const created = await fetch("/api/deliveries/" + deliveryId + "/files", {
-    method: "POST",
-    headers: ownerHeaders(true),
-    body: JSON.stringify({
-      filename: file.name,
-      fileBytes: file.size,
-      contentType: file.type || "application/octet-stream",
-    }),
-  }).then(readJson);
-
-  const uploadURL = created.uploadURL.startsWith("http")
-    ? created.uploadURL
-    : new URL(created.uploadURL, location.origin).toString();
-
-  let resume = loadResume(file);
-  let uploadId = resume?.uploadId || null;
-  let parts = Array.isArray(resume?.parts) ? resume.parts.slice() : [];
-  let nextPart = parts.length ? Math.max(...parts.map((p) => p.partNumber)) + 1 : 1;
-  let offset = (nextPart - 1) * PART_SIZE;
-  if (offset > file.size) {
-    offset = 0;
-    nextPart = 1;
-    parts = [];
-    uploadId = null;
-  }
-
-  if (!uploadId) {
-    const mpu = await fetch(
-      uploadURL + "?action=mpu-create&fileBytes=" + encodeURIComponent(String(file.size))
-        + "&contentType=" + encodeURIComponent(file.type || "application/octet-stream"),
-      { method: "POST", headers: ownerHeaders(false) },
-    ).then(readJson);
-    uploadId = mpu.uploadId;
-    if (!uploadId) throw new Error("Multipart upload did not start.");
-    parts = [];
-    nextPart = 1;
-    offset = 0;
-    saveResume(file, { uploadId, fileId: created.fileId, parts });
-  } else {
-    row.setSub(formatBytesClient(file.size) + " · Resuming part " + nextPart);
-  }
-
-  try {
-    while (offset < file.size) {
-      const end = Math.min(offset + PART_SIZE, file.size);
-      const slice = file.slice(offset, end);
-      const partUrl = uploadURL
-        + "?action=mpu-uploadpart&uploadId=" + encodeURIComponent(uploadId)
-        + "&partNumber=" + String(nextPart);
-      const uploaded = await new Promise((resolve, reject) => {
-        const xhr = new XMLHttpRequest();
-        xhr.open("PUT", partUrl);
-        xhr.setRequestHeader("content-type", "application/octet-stream");
-        const auth = ownerHeaders(false).Authorization;
-        if (auth) xhr.setRequestHeader("Authorization", auth);
-        xhr.upload.onprogress = (e) => {
-          if (!e.lengthComputable) return;
-          const loaded = offset + e.loaded;
-          const pct = (loaded / file.size) * 100;
-          row.setProgress(pct);
-          row.setSub(formatBytesClient(file.size) + " · " + Math.floor(pct) + "%");
-        };
-        xhr.onload = () => {
-          let body = {};
-          try { body = JSON.parse(xhr.responseText || "{}"); } catch { /* ignore */ }
-          if (xhr.status >= 200 && xhr.status < 300) resolve(body);
-          else if (xhr.status === 401) reject(new Error("Wrong password."));
-          else reject(new Error(humanOwnerError(body.error) || ("Part failed (" + xhr.status + ").")));
-        };
-        xhr.onerror = () => reject(new Error("Network error during upload."));
-        xhr.send(slice);
-      });
-      parts.push({ partNumber: uploaded.partNumber || nextPart, etag: uploaded.etag });
-      saveResume(file, { uploadId, fileId: created.fileId, parts });
-      offset = end;
-      nextPart += 1;
-      row.setProgress((offset / file.size) * 100);
-    }
-
-    await fetch(
-      uploadURL + "?action=mpu-complete&uploadId=" + encodeURIComponent(uploadId),
-      {
-        method: "POST",
-        headers: ownerHeaders(true),
-        body: JSON.stringify({ parts }),
-      },
-    ).then(readJson);
-    clearResume(file);
-    row.setProgress(100);
-    row.setSub(formatBytesClient(file.size) + " · Ready");
-  } catch (error) {
-    try {
-      await fetch(
-        uploadURL + "?action=mpu-abort&uploadId=" + encodeURIComponent(uploadId),
-        { method: "DELETE", headers: ownerHeaders(false) },
-      );
-    } catch { /* keep resume for retry */ }
-    throw error;
-  }
-}
-
 async function handleFiles(fileListLike) {
   const files = [...fileListLike];
   if (!files.length) return;
   if (errEl) errEl.textContent = "";
   if (statusEl) statusEl.textContent = "Uploading " + files.length + " file" + (files.length === 1 ? "" : "s") + "…";
   for (const file of files) {
+    const row = addUploadRow(file);
     try {
-      await uploadOne(file);
+      await uploadFileMultipart({
+        deliveryId,
+        file,
+        partSize: PART_SIZE,
+        getAuthHeader,
+        readJson,
+        onProgress: (frac) => {
+          const pct = frac * 100;
+          row.setProgress(pct);
+          row.setSub(formatBytesClient(file.size) + " · " + Math.floor(pct) + "%");
+        },
+        onStatus: (text) => {
+          row.setSub(formatBytesClient(file.size) + " · " + text);
+          if (statusEl) statusEl.textContent = file.name + ": " + text;
+        },
+      });
+      row.setProgress(100);
+      row.setSub(formatBytesClient(file.size) + " · Ready");
     } catch (error) {
-      if (errEl) errEl.textContent = (file.name + ": " + (error.message || "Upload failed"));
-      if (statusEl) statusEl.textContent = "Paused — drop again to resume unfinished parts.";
+      const reason = humanOwnerError(error.message) || "Upload failed.";
+      if (errEl) errEl.textContent = file.name + ": " + reason;
+      if (statusEl) {
+        statusEl.textContent = reason + " — drop the same files again to resume (multipart kept).";
+      }
       return;
     }
   }
