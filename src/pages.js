@@ -302,7 +302,7 @@ export function notFoundPage() {
   return shell({
     title: "Not found · ShowRunner Delivery",
     body: `
-      <p class="kicker">Showrunner</p>
+      <p class="kicker">ShowRunner Delivery</p>
       <h1 class="page-title">Not found</h1>
       <p class="lede">That delivery link is missing or was deleted.</p>
       <a class="btn btn-secondary" href="/">Owner home</a>
@@ -314,7 +314,7 @@ export function expiredPage({ title = "Delivery" } = {}) {
   return shell({
     title: `Expired · ShowRunner Delivery`,
     body: `
-      <p class="kicker">Showrunner</p>
+      <p class="kicker">ShowRunner Delivery</p>
       <h1 class="page-title">Link expired</h1>
       <p class="lede">${escapeHtml(title)} is no longer available for download.</p>
     `,
@@ -609,7 +609,7 @@ initOwnerPasswordField();
   return shell({
     title: "ShowRunner Delivery",
     body: `
-      <p class="kicker">Showrunner</p>
+      <p class="kicker">ShowRunner Delivery</p>
       <h1 class="page-title">Delivery</h1>
       <p class="lede">Drop full-resolution files here. Get one unguessable link. Recipients only see downloads — never review UI.</p>
 
@@ -875,7 +875,7 @@ initOwnerPasswordField();
   return shell({
     title: `${delivery.title || "Delivery"} · Owner`,
     body: `
-      <p class="kicker">Showrunner</p>
+      <p class="kicker">ShowRunner Delivery</p>
       <h1 class="page-title">${escapeHtml(delivery.title || "Delivery")}</h1>
       <p class="lede">${delivery.note ? escapeHtml(delivery.note) : "Upload files and copy the share link."}</p>
       <div class="stat">
@@ -971,7 +971,7 @@ form?.addEventListener("submit", async (e) => {
     return shell({
       title: "Setup link · ShowRunner Delivery",
       body: `
-        <p class="kicker">Showrunner</p>
+        <p class="kicker">ShowRunner Delivery</p>
         <h1 class="page-title">Setup link</h1>
         <p class="lede">${escapeHtml(error || "This setup link is invalid or expired.")}</p>
         <p class="hint">Ask deploy to mint a new one-time link (valid 15 minutes).</p>
@@ -983,7 +983,7 @@ form?.addEventListener("submit", async (e) => {
   return shell({
     title: "Choose Password · ShowRunner Delivery",
     body: `
-      <p class="kicker">Showrunner</p>
+      <p class="kicker">ShowRunner Delivery</p>
       <h1 class="page-title">Choose Password</h1>
       <p class="lede">${passwordConfigured
         ? "This will replace the current owner Password."
