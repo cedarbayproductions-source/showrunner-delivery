@@ -68,7 +68,7 @@ async function startDemoWithSecret() {
     const home = await fetch(base + "/").then((r) => r.text());
     assert.match(home, /for="owner-password"/);
     assert.match(home, /Owner password/);
-    assert.match(home, /Saved in this browser only/);
+    assert.match(home, /Bootstrap \/ fallback|Saved in this browser only/);
     assert.match(home, /id="owner-signin-status"/);
     assert.match(home, /Not signed in/);
     assert.doesNotMatch(home, /Owner secret/i);
@@ -78,6 +78,8 @@ async function startDemoWithSecret() {
     assert.match(home, /rememberOwnerPassword|setItem\(OWNER_SECRET_KEY/);
     assert.match(home, /Owner Password rejected/);
     assert.doesNotMatch(home, />Wrong password\.</);
+    assert.match(home, /Sign in with passkey/);
+    assert.match(home, /Add passkey/);
 
     // Create with wrong password
     const bad = await fetch(base + "/api/deliveries", {

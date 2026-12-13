@@ -109,6 +109,7 @@ async function uploadFileMultipart({
   } else {
     const created = await fetch("/api/deliveries/" + deliveryId + "/files", {
       method: "POST",
+      credentials: "include",
       headers: authHeaders(true),
       body: JSON.stringify({
         filename: file.name,
@@ -140,7 +141,7 @@ async function uploadFileMultipart({
     const mpu = await fetch(
       uploadURL + "?action=mpu-create&fileBytes=" + encodeURIComponent(String(file.size))
         + "&contentType=" + encodeURIComponent(file.type || "application/octet-stream"),
-      { method: "POST", headers: authHeaders(false) },
+      { method: "POST", credentials: "include", headers: authHeaders(false) },
     ).then(readJson);
     uploadId = mpu.uploadId;
     if (!uploadId) throw new Error("Multipart upload did not start.");
@@ -195,6 +196,7 @@ async function uploadFileMultipart({
     uploadURL + "?action=mpu-complete&uploadId=" + encodeURIComponent(uploadId),
     {
       method: "POST",
+      credentials: "include",
       headers: authHeaders(true),
       body: JSON.stringify({ parts }),
     },

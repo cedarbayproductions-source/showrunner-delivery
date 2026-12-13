@@ -10,14 +10,21 @@ UI matches the ShowRunner **Show Brief** look (dark charcoal canvas, gold `SHOWR
 
 | Route | Purpose |
 | --- | --- |
-| `/` | Owner home — sign in with **Password** (when locked), **drop/pick files** (chunked upload + progress), optional title + share password, copy `/d/{id}` when done, recent list |
-| `/o/{id}` | Owner page — Password (remembered in the browser), drop multi-GB files (multipart + resume), copy `/d/{id}`, open counts, delete |
+| `/` | Owner home — **Password** and/or **passkey** (Face ID / Touch ID), **drop/pick files** (chunked upload + progress), optional title + share password, copy `/d/{id}` when done, recent list |
+| `/o/{id}` | Owner page — Password / passkey, drop multi-GB files (multipart + resume), copy `/d/{id}`, open counts, delete |
 | `/d/{id}` | Recipient — file list + Download (share-password gate when set) |
 | `/d/{id}/unlock` | POST share password → HttpOnly unlock cookie + short-lived download tokens |
 | `/d/{id}/files/{fileId}/download` | Stream from R2 (requires unlock cookie or `?token=` when password-protected) |
 | `/api/v1/*` | Machine upload API (`OWNER_API_TOKEN`) for Cut Review / Mac helper |
 
-Ids are 32 hex chars (unguessable). When `OWNER_API_TOKEN` or `UPLOAD_SECRET` is set, the owner UI asks for a **Password** (saved in the browser) before create / upload / delete. Env var names stay the same.
+Ids are 32 hex chars (unguessable). When `OWNER_API_TOKEN` or `UPLOAD_SECRET` is set, the owner UI asks for a **Password** (bootstrap / fallback) and can register a **passkey** for Face ID / Touch ID on that device. Passkey sign-in sets an HttpOnly `sr_owner` session cookie (14 days). Machine `/api/v1/*` stays **Bearer only** (Cut Review / Mac helper unchanged). Env var names stay the same.
+
+### Register the first passkey (James)
+
+1. Open the Delivery home URL on iPhone Safari or Mac Safari/Chrome.  
+2. Under **Sign in**, enter the owner **Password** (same value as `OWNER_API_TOKEN`) → **Verify** until status shows **Signed in**.  
+3. Tap **Add passkey** → confirm with Face ID / Touch ID.  
+4. The passkey appears in the list. Later visits: **Sign in with passkey** (no Password typing). Password remains available as fallback; remove passkeys from the same list.
 
 ## Quick local demo
 

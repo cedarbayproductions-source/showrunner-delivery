@@ -175,4 +175,78 @@ export function bearerMatches(header, secret) {
   return timingSafeEqualBytes(a, b);
 }
 
-export { TOKEN_TTL_MS, PBKDF2_ITERS };
+const OWNER_SESSION_TTL_MS = 14 * 24 * 60 * 60 * 1000; // 14 days
+const OWNER_COOKIE = "sr_owner";
+
+/** Mint an HttpOnly owner session after Password verify or passkey sign-in. */
+export async function mintOwnerSession(env, { ttlMs = OWNER_SESSION_TTL_MS } = {}) {
+  const exp = Date.now() + Math.max(60_000, Number(ttlMs) || OWNER_SESSION_TTL_MS);
+  const payload = `owner.${exp}`;
+  const key = await hmacKey(tokenSecret(env));
+  const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(payload));
+  return `${base64urlBytes(new TextEncoder().encode(payload))}.${base64urlBytes(new Uint8Array(sig))}`;
+}
+
+export async function verifyOwnerSessionToken(env, token) {
+  if (typeof token !== "string" || !token.includes(".")) return false;
+  const [payloadB64, sigB64] = token.split(".");
+  if (!payloadB64 || !sigB64) return false;
+  let payload;
+  try {
+    payload = new TextDecoder().decode(base64urlDecode(payloadB64));
+  } catch {
+    return false;
+  }
+  const [kind, expStr] = payload.split(".");
+  if (kind !== "owner") return false;
+  const exp = Number(expStr);
+  if (!Number.isFinite(exp) || Date.now() > exp) return false;
+  const key = await hmacKey(tokenSecret(env));
+  return crypto.subtle.verify(
+    "HMAC",
+    key,
+    base64urlDecode(sigB64),
+    new TextEncoder().encode(payload),
+  );
+}
+
+export function readOwnerSessionCookie(request) {
+  const cookie = request.headers.get("cookie") || "";
+  const match = cookie.match(/(?:^|;\s*)sr_owner=([^;]+)/);
+  return match ? decodeURIComponent(match[1]) : "";
+}
+
+export function ownerSessionSetCookieHeader(token, { secure = true } = {}) {
+  const maxAge = Math.floor(OWNER_SESSION_TTL_MS / 1000);
+  const parts = [
+    `${OWNER_COOKIE}=${encodeURIComponent(token)}`,
+    "Path=/",
+    "HttpOnly",
+    "SameSite=Lax",
+    `Max-Age=${maxAge}`,
+  ];
+  if (secure) parts.splice(3, 0, "Secure");
+  return parts.join("; ");
+}
+
+export function ownerSessionClearCookieHeader({ secure = true } = {}) {
+  const parts = [
+    `${OWNER_COOKIE}=`,
+    "Path=/",
+    "HttpOnly",
+    "SameSite=Lax",
+    "Max-Age=0",
+  ];
+  if (secure) parts.splice(3, 0, "Secure");
+  return parts.join("; ");
+}
+
+export function cookieSecureForRequest(request) {
+  try {
+    return new URL(request.url).protocol === "https:";
+  } catch {
+    return true;
+  }
+}
+
+export { TOKEN_TTL_MS, PBKDF2_ITERS, OWNER_SESSION_TTL_MS, OWNER_COOKIE };

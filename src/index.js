@@ -28,7 +28,19 @@ import {
   mintDownloadToken,
   verifyDownloadToken,
   bearerMatches,
+  mintOwnerSession,
+  verifyOwnerSessionToken,
+  readOwnerSessionCookie,
+  ownerSessionSetCookieHeader,
+  ownerSessionClearCookieHeader,
+  cookieSecureForRequest,
 } from "./crypto.js";
+import {
+  buildRegistrationOptions,
+  buildAuthenticationOptions,
+  verifyRegistration,
+  verifyAuthentication,
+} from "./webauthn.js";
 
 const UNLOCK_WINDOW_MS = 15 * 60 * 1000;
 const UNLOCK_MAX_ATTEMPTS = 8;
@@ -60,6 +72,10 @@ async function route(request, env) {
   if (path.startsWith("/api/v1/")) {
     return machineApi(request, env, url);
   }
+
+  // —— Owner passkeys / session (WebAuthn) ——
+  const passkeyRoute = await handleOwnerPasskeyRoutes(request, env, url);
+  if (passkeyRoute) return passkeyRoute;
 
   // —— Browser / owner APIs ——
   if (path === "/api/deliveries" && request.method === "GET") {
@@ -111,9 +127,12 @@ async function route(request, env) {
 
   if (path === "/" && request.method === "GET") {
     const deliveries = await listDeliveries(env);
+    const passkeyCount = await countOwnerPasskeys(env);
     return html(ownerHomePage({
       deliveries,
       ownerSecretRequired: Boolean(env.UPLOAD_SECRET || env.OWNER_API_TOKEN),
+      passkeysEnabled: Boolean(env.UPLOAD_SECRET || env.OWNER_API_TOKEN),
+      passkeyCount,
     }));
   }
 
@@ -122,10 +141,13 @@ async function route(request, env) {
     const delivery = await getDelivery(env, ownerPage[1].toLowerCase());
     if (!delivery) return html(notFoundPage(), 404);
     const files = await listFiles(env, delivery.id);
+    const passkeyCount = await countOwnerPasskeys(env);
     return html(ownerDeliveryPage({
       delivery: publicDelivery(delivery, request, true),
       files: files.map(publicFile),
       ownerSecretRequired: Boolean(env.UPLOAD_SECRET || env.OWNER_API_TOKEN),
+      passkeysEnabled: Boolean(env.UPLOAD_SECRET || env.OWNER_API_TOKEN),
+      passkeyCount,
     }));
   }
 
@@ -190,7 +212,11 @@ async function ownerAuthorized(request, env) {
   // Prefer OWNER_API_TOKEN; fall back to UPLOAD_SECRET (Cut Review pattern).
   const secret = env.OWNER_API_TOKEN || env.UPLOAD_SECRET || "";
   if (!secret) return true; // open owner surface in local/mock when unset
-  return bearerMatches(request.headers.get("Authorization"), secret);
+  if (bearerMatches(request.headers.get("Authorization"), secret)) return true;
+  // Passkey (or Password bootstrap) session cookie — browser owner UI only.
+  const session = readOwnerSessionCookie(request);
+  if (session && (await verifyOwnerSessionToken(env, session))) return true;
+  return false;
 }
 
 async function machineAuthorized(request, env) {
@@ -775,6 +801,207 @@ async function clearUnlockFailures(env, request, deliveryId) {
   await env.DB.prepare("DELETE FROM unlock_attempts WHERE key = ?").bind(key).run();
 }
 
+/* ───────────────────── Owner passkeys / session ───────────────────── */
+
+async function handleOwnerPasskeyRoutes(request, env, url) {
+  const path = url.pathname;
+
+  if (path === "/api/owner/session" && request.method === "GET") {
+    const secret = env.OWNER_API_TOKEN || env.UPLOAD_SECRET || "";
+    if (!secret) return json({ signedIn: true, via: "open", passkeysEnabled: false });
+    const bearerOk = bearerMatches(request.headers.get("Authorization"), secret);
+    const session = readOwnerSessionCookie(request);
+    const cookieOk = Boolean(session && (await verifyOwnerSessionToken(env, session)));
+    return json({
+      signedIn: bearerOk || cookieOk,
+      via: bearerOk ? "password" : cookieOk ? "passkey" : "none",
+      passkeysEnabled: true,
+      passkeyCount: await countOwnerPasskeys(env),
+    });
+  }
+
+  if (path === "/api/owner/session/password" && request.method === "POST") {
+    const secret = env.OWNER_API_TOKEN || env.UPLOAD_SECRET || "";
+    if (!secret) {
+      return jsonWithOwnerCookie(request, env, { ok: true, via: "open" });
+    }
+    if (!bearerMatches(request.headers.get("Authorization"), secret)) {
+      // Also accept JSON body password for convenience
+      let body = {};
+      try {
+        body = await request.json();
+      } catch {
+        /* ignore */
+      }
+      const pwd = cleanPassword(body.password || "");
+      if (!pwd || !bearerMatches(`Bearer ${pwd}`, secret)) return unauthorized();
+    }
+    return jsonWithOwnerCookie(request, env, { ok: true, via: "password" });
+  }
+
+  if (path === "/api/owner/session/logout" && request.method === "POST") {
+    const headers = new Headers({ "content-type": "application/json; charset=utf-8" });
+    headers.append(
+      "set-cookie",
+      ownerSessionClearCookieHeader({ secure: cookieSecureForRequest(request) }),
+    );
+    return new Response(JSON.stringify({ ok: true }), { status: 200, headers });
+  }
+
+  if (path === "/api/owner/passkeys" && request.method === "GET") {
+    if (!(await ownerAuthorized(request, env))) return unauthorized();
+    const rows = await listOwnerPasskeys(env);
+    return json({
+      passkeys: rows.map((r) => ({
+        id: r.id,
+        deviceName: r.device_name || "Passkey",
+        createdAt: r.created_at,
+        lastUsedAt: r.last_used_at,
+      })),
+    });
+  }
+
+  if (path === "/api/owner/passkeys/register/options" && request.method === "POST") {
+    if (!(await ownerAuthorized(request, env))) return unauthorized();
+    if (!(env.OWNER_API_TOKEN || env.UPLOAD_SECRET)) {
+      return json({ error: "Passkeys require OWNER_API_TOKEN." }, 400);
+    }
+    const existing = await listOwnerPasskeys(env);
+    const options = await buildRegistrationOptions(env, request, existing);
+    return json({ publicKey: options });
+  }
+
+  if (path === "/api/owner/passkeys/register/verify" && request.method === "POST") {
+    if (!(await ownerAuthorized(request, env))) return unauthorized();
+    let body;
+    try {
+      body = await request.json();
+    } catch {
+      return json({ error: "Expected JSON body." }, 400);
+    }
+    try {
+      const verified = await verifyRegistration(env, request, body);
+      const dup = await env.DB.prepare(
+        "SELECT id FROM owner_passkeys WHERE credential_id = ?",
+      ).bind(verified.credentialId).first();
+      if (dup) return json({ error: "Passkey already registered." }, 409);
+      const id = newId();
+      const now = new Date().toISOString();
+      const name = String(body.deviceName || body.device_name || guessDeviceName(request)).slice(0, 80);
+      await env.DB.prepare(
+        `INSERT INTO owner_passkeys
+          (id, credential_id, public_key_spki, sign_count, transports, device_name, created_at, last_used_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).bind(
+        id,
+        verified.credentialId,
+        verified.publicKeySpki,
+        verified.signCount,
+        JSON.stringify(verified.transports || []),
+        name,
+        now,
+        null,
+      ).run();
+      return jsonWithOwnerCookie(request, env, {
+        ok: true,
+        passkey: { id, deviceName: name, createdAt: now },
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Passkey registration failed.";
+      return json({ error: message }, 400);
+    }
+  }
+
+  if (path === "/api/owner/passkeys/login/options" && request.method === "POST") {
+    if (!(env.OWNER_API_TOKEN || env.UPLOAD_SECRET)) {
+      return json({ error: "Passkeys require OWNER_API_TOKEN." }, 400);
+    }
+    const existing = await listOwnerPasskeys(env);
+    if (!existing.length) return json({ error: "No passkeys registered yet." }, 404);
+    const options = await buildAuthenticationOptions(env, request, existing);
+    return json({ publicKey: options });
+  }
+
+  if (path === "/api/owner/passkeys/login/verify" && request.method === "POST") {
+    if (!(env.OWNER_API_TOKEN || env.UPLOAD_SECRET)) {
+      return json({ error: "Passkeys require OWNER_API_TOKEN." }, 400);
+    }
+    let body;
+    try {
+      body = await request.json();
+    } catch {
+      return json({ error: "Expected JSON body." }, 400);
+    }
+    try {
+      const credentialId = String(body.id || body.rawId || "");
+      if (!credentialId) return json({ error: "Missing credential id." }, 400);
+      const stored = await env.DB.prepare(
+        "SELECT * FROM owner_passkeys WHERE credential_id = ?",
+      ).bind(credentialId).first();
+      if (!stored) return json({ error: "Unknown passkey." }, 404);
+      const verified = await verifyAuthentication(env, request, body, stored);
+      const now = new Date().toISOString();
+      await env.DB.prepare(
+        "UPDATE owner_passkeys SET sign_count = ?, last_used_at = ? WHERE id = ?",
+      ).bind(verified.newSignCount, now, stored.id).run();
+      return jsonWithOwnerCookie(request, env, {
+        ok: true,
+        via: "passkey",
+        passkeyId: stored.id,
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Passkey sign-in failed.";
+      return json({ error: message }, 401);
+    }
+  }
+
+  const remove = path.match(/^\/api\/owner\/passkeys\/([0-9a-f]{32})$/i);
+  if (remove && request.method === "DELETE") {
+    if (!(await ownerAuthorized(request, env))) return unauthorized();
+    await env.DB.prepare("DELETE FROM owner_passkeys WHERE id = ?")
+      .bind(remove[1].toLowerCase())
+      .run();
+    return json({ ok: true });
+  }
+
+  return null;
+}
+
+async function jsonWithOwnerCookie(request, env, body) {
+  const token = await mintOwnerSession(env);
+  const headers = new Headers({ "content-type": "application/json; charset=utf-8" });
+  headers.append(
+    "set-cookie",
+    ownerSessionSetCookieHeader(token, { secure: cookieSecureForRequest(request) }),
+  );
+  return new Response(JSON.stringify(body), { status: 200, headers });
+}
+
+async function listOwnerPasskeys(env) {
+  const res = await env.DB.prepare(
+    "SELECT * FROM owner_passkeys ORDER BY created_at DESC",
+  ).all();
+  return res?.results || [];
+}
+
+async function countOwnerPasskeys(env) {
+  try {
+    const row = await env.DB.prepare("SELECT COUNT(*) AS c FROM owner_passkeys").first();
+    return Number(row?.c) || 0;
+  } catch {
+    return 0;
+  }
+}
+
+function guessDeviceName(request) {
+  const ua = request.headers.get("user-agent") || "";
+  if (/iPhone|iPad/i.test(ua)) return "iPhone";
+  if (/Mac OS|Macintosh/i.test(ua)) return "Mac";
+  if (/Android/i.test(ua)) return "Android";
+  if (/Windows/i.test(ua)) return "Windows";
+  return "Passkey";
+}
+
 /* ───────────────────── DB helpers ───────────────────── */
 
 async function ensureDb(env) {
@@ -813,6 +1040,27 @@ async function ensureDb(env) {
       key TEXT PRIMARY KEY,
       count INTEGER NOT NULL DEFAULT 0,
       window_start TEXT NOT NULL
+    )
+  `).run();
+  await env.DB.prepare(`
+    CREATE TABLE IF NOT EXISTS owner_passkeys (
+      id TEXT PRIMARY KEY,
+      credential_id TEXT NOT NULL UNIQUE,
+      public_key_spki TEXT NOT NULL,
+      sign_count INTEGER NOT NULL DEFAULT 0,
+      transports TEXT,
+      device_name TEXT,
+      created_at TEXT NOT NULL,
+      last_used_at TEXT
+    )
+  `).run();
+  await env.DB.prepare(`
+    CREATE TABLE IF NOT EXISTS webauthn_challenges (
+      id TEXT PRIMARY KEY,
+      challenge TEXT NOT NULL UNIQUE,
+      purpose TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      created_at TEXT NOT NULL
     )
   `).run();
   for (const sql of [

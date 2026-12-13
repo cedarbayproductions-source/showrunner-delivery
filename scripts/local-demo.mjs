@@ -21,7 +21,7 @@ const { default: worker } = await import(pathToFileURL(path.join(root, "src/inde
 class LocalDB {
   constructor(file) {
     this.file = file;
-    this.data = { deliveries: [], files: [], unlock_attempts: [] };
+    this.data = { deliveries: [], files: [], unlock_attempts: [], owner_passkeys: [], webauthn_challenges: [] };
     if (fs.existsSync(file)) {
       try {
         this.data = JSON.parse(fs.readFileSync(file, "utf8"));
@@ -32,6 +32,8 @@ class LocalDB {
     this.data.deliveries ??= [];
     this.data.files ??= [];
     this.data.unlock_attempts ??= [];
+    this.data.owner_passkeys ??= [];
+    this.data.webauthn_challenges ??= [];
   }
   save() {
     fs.writeFileSync(this.file, JSON.stringify(this.data, null, 2));
@@ -213,6 +215,88 @@ class LocalStatement {
           ...d,
           file_count: this.db.data.files.filter((f) => f.delivery_id === d.id && f.ready).length,
         }));
+    }
+
+    if (/^INSERT INTO webauthn_challenges/i.test(sql)) {
+      this.db.data.webauthn_challenges.push({
+        id: p[0],
+        challenge: p[1],
+        purpose: p[2],
+        expires_at: p[3],
+        created_at: p[4],
+      });
+      this.db.save();
+      return [];
+    }
+
+    if (/^SELECT \* FROM webauthn_challenges WHERE purpose/i.test(sql)) {
+      return this.db.data.webauthn_challenges.filter((r) => r.purpose === p[0]);
+    }
+
+    if (/^SELECT \* FROM webauthn_challenges WHERE challenge/i.test(sql)) {
+      return this.db.data.webauthn_challenges.filter(
+        (r) => r.challenge === p[0] && r.purpose === p[1],
+      );
+    }
+
+    if (/^DELETE FROM webauthn_challenges WHERE id/i.test(sql)) {
+      this.db.data.webauthn_challenges = this.db.data.webauthn_challenges.filter((r) => r.id !== p[0]);
+      this.db.save();
+      return [];
+    }
+
+    if (/^DELETE FROM webauthn_challenges WHERE expires_at/i.test(sql)) {
+      this.db.data.webauthn_challenges = this.db.data.webauthn_challenges.filter(
+        (r) => String(r.expires_at) >= String(p[0]),
+      );
+      this.db.save();
+      return [];
+    }
+
+    if (/^INSERT INTO owner_passkeys/i.test(sql)) {
+      this.db.data.owner_passkeys.push({
+        id: p[0],
+        credential_id: p[1],
+        public_key_spki: p[2],
+        sign_count: p[3],
+        transports: p[4],
+        device_name: p[5],
+        created_at: p[6],
+        last_used_at: p[7],
+      });
+      this.db.save();
+      return [];
+    }
+
+    if (/^SELECT \* FROM owner_passkeys ORDER BY created_at DESC/i.test(sql)) {
+      return this.db.data.owner_passkeys
+        .slice()
+        .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
+    }
+
+    if (/^SELECT id FROM owner_passkeys WHERE credential_id/i.test(sql)
+      || /^SELECT \* FROM owner_passkeys WHERE credential_id/i.test(sql)) {
+      return this.db.data.owner_passkeys.filter((r) => r.credential_id === p[0]);
+    }
+
+    if (/^UPDATE owner_passkeys SET sign_count/i.test(sql)) {
+      const row = this.db.data.owner_passkeys.find((r) => r.id === p[2]);
+      if (row) {
+        row.sign_count = p[0];
+        row.last_used_at = p[1];
+        this.db.save();
+      }
+      return [];
+    }
+
+    if (/^DELETE FROM owner_passkeys WHERE id/i.test(sql)) {
+      this.db.data.owner_passkeys = this.db.data.owner_passkeys.filter((r) => r.id !== p[0]);
+      this.db.save();
+      return [];
+    }
+
+    if (/^SELECT COUNT\(\*\) AS c FROM owner_passkeys/i.test(sql)) {
+      return [{ c: this.db.data.owner_passkeys.length }];
     }
 
     console.warn("Unhandled SQL in local demo:", sql.slice(0, 120));

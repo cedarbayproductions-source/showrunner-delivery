@@ -205,6 +205,28 @@ const THEME_CSS = `
     margin: 8px 0 0;
     font-size: 0.9rem;
   }
+  .passkey-list {
+    display: grid;
+    gap: 8px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .passkey-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 14px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: rgba(28, 27, 31, 0.45);
+  }
+  .passkey-row .btn {
+    min-height: 40px;
+    padding: 10px 12px;
+    font-size: 0.8rem;
+  }
   .stat {
     display: flex;
     flex-wrap: wrap;
@@ -284,7 +306,7 @@ export function expiredPage({ title = "Delivery" } = {}) {
   });
 }
 
-export function ownerHomePage({ deliveries = [], ownerSecretRequired = false } = {}) {
+export function ownerHomePage({ deliveries = [], ownerSecretRequired = false, passkeysEnabled = false, passkeyCount = 0 } = {}) {
   const list = deliveries.length
     ? `<ul class="delivery-list" id="delivery-list">
         ${deliveries.map((d) => `
@@ -307,11 +329,20 @@ export function ownerHomePage({ deliveries = [], ownerSecretRequired = false } =
            <input class="field" id="owner-password" type="password" autocomplete="current-password" placeholder="Owner password" spellcheck="false">
            <p class="signin-status hint" id="owner-signin-status">Not signed in</p>
            <p class="error" id="owner-signin-error"></p>
-           <p class="hint">Required to upload. Separate from the optional share password below. Saved in this browser only after Verify succeeds.</p>
+           <p class="hint">Bootstrap / fallback. Separate from the optional share password below. Machine API still uses Bearer Password.</p>
          </div>
          <div class="actions row signin-row">
            <button type="button" class="btn btn-secondary" id="owner-password-verify">Verify</button>
            <button type="button" class="btn btn-secondary" id="owner-password-clear">Clear saved</button>
+         </div>
+         <div class="actions row signin-row">
+           <button type="button" class="btn btn-primary" id="owner-passkey-signin">Sign in with passkey</button>
+           <button type="button" class="btn btn-secondary" id="owner-passkey-add">Add passkey</button>
+         </div>
+         <div id="owner-passkey-panel" ${passkeysEnabled ? "" : "hidden"}>
+           <p class="field-label">Passkeys${passkeyCount ? ` · ${passkeyCount}` : ""}</p>
+           <ul class="passkey-list" id="owner-passkey-list"></ul>
+           <p class="hint">Works with Face ID / Touch ID on this device after you Verify with Password once.</p>
          </div>
        </div>
        <hr class="rule">`
@@ -430,6 +461,7 @@ async function handleFiles(fileListLike) {
       const title = titleInput || titleFromFilename(files[0].name);
       const created = await fetch("/api/deliveries", {
         method: "POST",
+        credentials: "include",
         headers: ownerHeaders(true),
         body: JSON.stringify({
           title,
@@ -580,7 +612,7 @@ initOwnerPasswordField();
   });
 }
 
-export function ownerDeliveryPage({ delivery, files = [], ownerSecretRequired = false } = {}) {
+export function ownerDeliveryPage({ delivery, files = [], ownerSecretRequired = false, passkeysEnabled = false, passkeyCount = 0 } = {}) {
   const id = delivery.id;
   const shareUrl = delivery.shareUrl || "";
   const opened = delivery.openCount > 0
@@ -608,11 +640,20 @@ export function ownerDeliveryPage({ delivery, files = [], ownerSecretRequired = 
           <input class="field" id="owner-password" type="password" autocomplete="current-password" placeholder="Owner password" spellcheck="false">
           <p class="signin-status hint" id="owner-signin-status">Not signed in</p>
           <p class="error" id="owner-signin-error"></p>
-          <p class="hint">Required to upload or delete. Saved in this browser only after Verify succeeds.</p>
+          <p class="hint">Bootstrap / fallback. Machine API still uses Bearer Password.</p>
         </div>
         <div class="actions row signin-row">
           <button type="button" class="btn btn-secondary" id="owner-password-verify">Verify</button>
           <button type="button" class="btn btn-secondary" id="owner-password-clear">Clear saved</button>
+        </div>
+        <div class="actions row signin-row">
+          <button type="button" class="btn btn-primary" id="owner-passkey-signin">Sign in with passkey</button>
+          <button type="button" class="btn btn-secondary" id="owner-passkey-add">Add passkey</button>
+        </div>
+        <div id="owner-passkey-panel" ${passkeysEnabled ? "" : "hidden"}>
+          <p class="field-label">Passkeys${passkeyCount ? ` · ${passkeyCount}` : ""}</p>
+          <ul class="passkey-list" id="owner-passkey-list"></ul>
+          <p class="hint">Works with Face ID / Touch ID on this device after you Verify with Password once.</p>
         </div>
       </div>
       <hr class="rule">`
@@ -745,6 +786,7 @@ deleteBtn?.addEventListener("click", async () => {
     await ensureOwnerSignedIn();
     await fetch("/o/" + deliveryId + "/delete", {
       method: "POST",
+      credentials: "include",
       headers: ownerHeaders(true),
       body: JSON.stringify({ confirmId: deliveryId }),
     }).then(readJson);
