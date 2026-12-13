@@ -58,7 +58,7 @@ try {
   const gated = await fetch(created.shareUrl);
   const gatedHtml = await gated.text();
   assert.match(gatedHtml, /password protected/i);
-  assert.match(gatedHtml, /<p class="kicker">ShowRunner Delivery<\/p>/);
+  assert.match(gatedHtml, /<p class="kicker"><span class="brand">ShowRunner<\/span> Delivery<\/p>/);
   assert.match(gatedHtml, /<title>Locked reel · ShowRunner Delivery<\/title>/);
   assert.match(gatedHtml, /property="og:title" content="Locked reel · ShowRunner Delivery"/);
   assert.match(gatedHtml, /property="og:site_name" content="ShowRunner Delivery"/);
@@ -88,7 +88,7 @@ try {
   });
   const openHtml = await open.text();
   assert.match(openHtml, /master\.mov/);
-  assert.match(openHtml, /<p class="kicker">ShowRunner Delivery<\/p>/);
+  assert.match(openHtml, /<p class="kicker"><span class="brand">ShowRunner<\/span> Delivery<\/p>/);
   assert.match(openHtml, /<title>Locked reel · ShowRunner Delivery<\/title>/);
   assert.match(openHtml, /property="og:title" content="Locked reel · ShowRunner Delivery"/);
 

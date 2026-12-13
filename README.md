@@ -4,7 +4,7 @@ Upload **full-resolution files**, get one unguessable share link, recipients **d
 
 This is a **separate** Cloudflare Worker / R2 / D1 / URL from [ShowRunner Cut Review](https://github.com/cedarbayproductions-source/showrunner-cut-review). Recipients never see review UI.
 
-UI matches the ShowRunner **Show Brief** look (dark charcoal canvas, gold kicker sourced as `ShowRunner Delivery` and shown all-caps via CSS, all-caps titles, gold primary / bordered secondary buttons). Mobile-first. Recipient `/d/{id}` titles and link previews use `{title} · ShowRunner Delivery`. Brand spelling is always **ShowRunner** (capital S and R).
+UI matches the ShowRunner **Show Brief** look (dark charcoal canvas, gold kicker with brand in a `text-transform: none` span so it always displays **ShowRunner**, “Delivery” still uppercased by the kicker, all-caps titles, gold primary / bordered secondary buttons). Mobile-first. Recipient `/d/{id}` titles and link previews use `{title} · ShowRunner Delivery`. Brand spelling and on-screen casing are always **ShowRunner** (capital S and R) — never all-caps via CSS.
 
 ## Surfaces
 

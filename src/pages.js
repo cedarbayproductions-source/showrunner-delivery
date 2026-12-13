@@ -56,6 +56,11 @@ const THEME_CSS = `
     color: var(--gold);
     text-transform: uppercase;
   }
+  /* Brand must render exactly ShowRunner — never CSS-forced all caps. */
+  .brand {
+    text-transform: none;
+    letter-spacing: 0.12em;
+  }
   .page-title {
     margin: 0 0 8px;
     font-size: clamp(1.85rem, 6vw, 2.35rem);
@@ -302,7 +307,7 @@ export function notFoundPage() {
   return shell({
     title: "Not found · ShowRunner Delivery",
     body: `
-      <p class="kicker">ShowRunner Delivery</p>
+      <p class="kicker"><span class="brand">ShowRunner</span> Delivery</p>
       <h1 class="page-title">Not found</h1>
       <p class="lede">That delivery link is missing or was deleted.</p>
       <a class="btn btn-secondary" href="/">Owner home</a>
@@ -314,7 +319,7 @@ export function expiredPage({ title = "Delivery" } = {}) {
   return shell({
     title: `Expired · ShowRunner Delivery`,
     body: `
-      <p class="kicker">ShowRunner Delivery</p>
+      <p class="kicker"><span class="brand">ShowRunner</span> Delivery</p>
       <h1 class="page-title">Link expired</h1>
       <p class="lede">${escapeHtml(title)} is no longer available for download.</p>
     `,
@@ -609,7 +614,7 @@ initOwnerPasswordField();
   return shell({
     title: "ShowRunner Delivery",
     body: `
-      <p class="kicker">ShowRunner Delivery</p>
+      <p class="kicker"><span class="brand">ShowRunner</span> Delivery</p>
       <h1 class="page-title">Delivery</h1>
       <p class="lede">Drop full-resolution files here. Get one unguessable link. Recipients only see downloads — never review UI.</p>
 
@@ -875,7 +880,7 @@ initOwnerPasswordField();
   return shell({
     title: `${delivery.title || "Delivery"} · Owner`,
     body: `
-      <p class="kicker">ShowRunner Delivery</p>
+      <p class="kicker"><span class="brand">ShowRunner</span> Delivery</p>
       <h1 class="page-title">${escapeHtml(delivery.title || "Delivery")}</h1>
       <p class="lede">${delivery.note ? escapeHtml(delivery.note) : "Upload files and copy the share link."}</p>
       <div class="stat">
@@ -971,7 +976,7 @@ form?.addEventListener("submit", async (e) => {
     return shell({
       title: "Setup link · ShowRunner Delivery",
       body: `
-        <p class="kicker">ShowRunner Delivery</p>
+        <p class="kicker"><span class="brand">ShowRunner</span> Delivery</p>
         <h1 class="page-title">Setup link</h1>
         <p class="lede">${escapeHtml(error || "This setup link is invalid or expired.")}</p>
         <p class="hint">Ask deploy to mint a new one-time link (valid 15 minutes).</p>
@@ -983,7 +988,7 @@ form?.addEventListener("submit", async (e) => {
   return shell({
     title: "Choose Password · ShowRunner Delivery",
     body: `
-      <p class="kicker">ShowRunner Delivery</p>
+      <p class="kicker"><span class="brand">ShowRunner</span> Delivery</p>
       <h1 class="page-title">Choose Password</h1>
       <p class="lede">${passwordConfigured
         ? "This will replace the current owner Password."
@@ -1047,7 +1052,7 @@ form?.addEventListener("submit", async (e) => {
     description: "Password-protected ShowRunner Delivery — enter the Password to download files.",
     canonicalUrl: delivery.shareUrl || "",
     body: `
-      <p class="kicker">ShowRunner Delivery</p>
+      <p class="kicker"><span class="brand">ShowRunner</span> Delivery</p>
       <h1 class="page-title">${escapeHtml(pieceTitle)}</h1>
       <p class="lede">This delivery is password protected. Enter the password to see files.</p>
       <form class="stack" id="gate-form">
@@ -1111,7 +1116,7 @@ document.getElementById("download-all")?.addEventListener("click", () => {
     description: `${lede} · ShowRunner Delivery`,
     canonicalUrl: delivery.shareUrl || "",
     body: `
-      <p class="kicker">ShowRunner Delivery</p>
+      <p class="kicker"><span class="brand">ShowRunner</span> Delivery</p>
       <h1 class="page-title">${escapeHtml(pieceTitle)}</h1>
       <p class="lede">${delivery.note ? escapeHtml(delivery.note) : "Files ready for download."}${passwordProtected ? " · Unlocked" : ""}</p>
       ${downloadAll}

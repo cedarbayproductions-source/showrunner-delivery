@@ -75,7 +75,7 @@ try {
   const html = await page.text();
   assert.match(html, /Download/i);
   assert.match(html, /big\.bin/);
-  assert.match(html, /<p class="kicker">ShowRunner Delivery<\/p>/);
+  assert.match(html, /<p class="kicker"><span class="brand">ShowRunner<\/span> Delivery<\/p>/);
   assert.match(html, /ShowRunner Delivery<\/title>/);
   assert.match(html, /property="og:title"/);
 

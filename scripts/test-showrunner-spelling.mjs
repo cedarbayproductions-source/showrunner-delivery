@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 /**
- * User-facing brand spelling must be exactly "ShowRunner" (capital S and R).
- * Wrong: Showrunner, Show Runner, SHOWRUNNER typed in HTML source (CSS may uppercase).
- * Allowed in source: showrunner-delivery (URLs / worker / package identifiers).
+ * User-facing brand must spell and display exactly "ShowRunner" (capital S and R).
+ * Wrong: Showrunner, Show Runner, SHOWRUNNER in source.
+ * Kickers keep text-transform: uppercase on the label, but wrap ShowRunner in
+ * <span class="brand"> with text-transform: none so the brand never renders all-caps.
+ * Allowed: showrunner-delivery (URLs / worker / package identifiers).
  */
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -12,15 +14,16 @@ import { startDemo, readJson } from "./test-helpers.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
+const KICKER_BRAND =
+  /<p class="kicker"><span class="brand">ShowRunner<\/span> Delivery<\/p>/;
 const WRONG = [
   /Showrunner(?!\w)/g, // Showrunner but not ShowRunner
   /Show Runner/g,
-  /SHOWRUNNER/g, // typed all-caps in source (CSS text-transform is fine)
+  /SHOWRUNNER/g,
   /show runner/gi,
 ];
 
 function assertNoWrongBrand(label, text) {
-  // Ignore lowercase showrunner inside identifiers / URLs / workers.dev hosts.
   const scrubbed = String(text)
     .replace(/showrunner-delivery/gi, "")
     .replace(/showrunner-cut-review/gi, "")
@@ -36,29 +39,42 @@ function assertNoWrongBrand(label, text) {
       `${label}: forbidden brand spelling ${re}: ${match && match[0]}`,
     );
   }
-  // Positive: when Delivery brand appears, correct form is present for page shells.
   if (/Delivery/.test(scrubbed) && /kicker|og:title|ShowRunner/.test(text)) {
     assert.match(text, /ShowRunner/);
   }
 }
 
-// Source files that emit user-facing copy
-for (const rel of ["src/pages.js", "src/index.js", "src/webauthn.js", "src/brand-icons.js", "README.md"]) {
-  const text = fs.readFileSync(path.join(root, rel), "utf8");
-  assertNoWrongBrand(rel, text);
-  // Kickers must be sourced as ShowRunner Delivery (CSS uppercases visually)
-  if (rel === "src/pages.js") {
-    assert.match(text, /<p class="kicker">ShowRunner Delivery<\/p>/);
-    assert.doesNotMatch(text, /<p class="kicker">Showrunner<\/p>/);
-    assert.doesNotMatch(text, /<p class="kicker">SHOWRUNNER/);
-  }
+function assertKickerProtectsBrand(label, html) {
+  assert.match(html, KICKER_BRAND, `${label}: kicker must wrap ShowRunner in .brand`);
+  assert.doesNotMatch(
+    html,
+    /<p class="kicker">ShowRunner Delivery<\/p>/,
+    `${label}: bare kicker would CSS-uppercase the brand`,
+  );
+  assert.doesNotMatch(html, /<p class="kicker">[^<]*ShowRunner/, `${label}: ShowRunner must be inside .brand span`);
+  // CSS rule present in the shell so the span actually wins over .kicker uppercase
+  assert.match(html, /\.brand\s*\{[^}]*text-transform:\s*none/, `${label}: missing .brand { text-transform: none }`);
+}
+
+const pagesSrc = fs.readFileSync(path.join(root, "src/pages.js"), "utf8");
+assertNoWrongBrand("src/pages.js", pagesSrc);
+assert.match(pagesSrc, /\.brand\s*\{[\s\S]*?text-transform:\s*none/);
+assert.match(pagesSrc, KICKER_BRAND);
+assert.doesNotMatch(pagesSrc, /<p class="kicker">ShowRunner Delivery<\/p>/);
+assert.doesNotMatch(pagesSrc, /<p class="kicker">Showrunner/);
+assert.doesNotMatch(pagesSrc, /<p class="kicker">SHOWRUNNER/);
+const kickerHits = pagesSrc.match(new RegExp(KICKER_BRAND.source, "g")) || [];
+assert.ok(kickerHits.length >= 6, `expected protected kickers, got ${kickerHits.length}`);
+
+for (const rel of ["src/index.js", "src/webauthn.js", "src/brand-icons.js", "README.md"]) {
+  assertNoWrongBrand(rel, fs.readFileSync(path.join(root, rel), "utf8"));
 }
 
 const { base, stop } = await startDemo();
 try {
   const home = await fetch(base + "/").then((r) => r.text());
   assertNoWrongBrand("GET /", home);
-  assert.match(home, /<p class="kicker">ShowRunner Delivery<\/p>/);
+  assertKickerProtectsBrand("GET /", home);
   assert.match(home, /<title>ShowRunner Delivery<\/title>/);
   assert.match(home, /og:site_name" content="ShowRunner Delivery"/);
 
@@ -69,21 +85,15 @@ try {
   }).then(readJson);
   assert.match(created.linkPreviewTitle, /^Spelling Reel · ShowRunner Delivery$/);
   assert.match(created.shareText, /ShowRunner Delivery/);
+  assert.doesNotMatch(created.shareText, /SHOWRUNNER/);
   assertNoWrongBrand("create payload", JSON.stringify(created));
 
   const gate = await fetch(created.shareUrl).then((r) => r.text());
   assertNoWrongBrand("recipient gate", gate);
-  assert.match(gate, /<p class="kicker">ShowRunner Delivery<\/p>/);
+  assertKickerProtectsBrand("recipient gate", gate);
   assert.match(gate, /<title>Spelling Reel · ShowRunner Delivery<\/title>/);
   assert.match(gate, /og:title" content="Spelling Reel · ShowRunner Delivery"/);
 
-  await fetch(`${base}/d/${created.id}/unlock`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ password: "gate-pass" }),
-  }).then(readJson);
-
-  // unlock sets cookie; fetch open page without cookie still gated — mint session via unlock cookie
   const unlockRes = await fetch(`${base}/d/${created.id}/unlock`, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -95,14 +105,19 @@ try {
     headers: cookie ? { cookie } : {},
   }).then((r) => r.text());
   assertNoWrongBrand("recipient open", open);
-  assert.match(open, /<p class="kicker">ShowRunner Delivery<\/p>/);
+  assertKickerProtectsBrand("recipient open", open);
 
   const owner = await fetch(created.ownerUrl).then((r) => r.text());
   assertNoWrongBrand("owner page", owner);
-  assert.match(owner, /<p class="kicker">ShowRunner Delivery<\/p>/);
+  assertKickerProtectsBrand("owner page", owner);
 
   const notFound = await fetch(base + "/d/" + "0".repeat(32)).then((r) => r.text());
   assertNoWrongBrand("not found", notFound);
+  assertKickerProtectsBrand("not found", notFound);
+
+  const expiredSetup = await fetch(base + "/setup?token=deadbeefdeadbeefdeadbeefdeadbeef").then((r) => r.text());
+  assertNoWrongBrand("setup expired/invalid", expiredSetup);
+  assertKickerProtectsBrand("setup", expiredSetup);
 
   console.log("test-showrunner-spelling: ok");
 } finally {
