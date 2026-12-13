@@ -262,7 +262,21 @@ const THEME_CSS = `
   }
 `;
 
-function shell({ title, body, script = "" }) {
+function shell({ title, body, script = "", description = "", ogTitle = "", canonicalUrl = "" } = {}) {
+  const socialTitle = ogTitle || title;
+  const socialDesc = description
+    || "ShowRunner Delivery — full-resolution files for download.";
+  const ogTags = `
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="ShowRunner Delivery">
+  <meta property="og:title" content="${escapeHtml(socialTitle)}">
+  <meta property="og:description" content="${escapeHtml(socialDesc)}">
+  <meta name="twitter:card" content="summary">
+  <meta name="twitter:title" content="${escapeHtml(socialTitle)}">
+  <meta name="twitter:description" content="${escapeHtml(socialDesc)}">
+  <meta name="description" content="${escapeHtml(socialDesc)}">
+  ${canonicalUrl ? `<meta property="og:url" content="${escapeHtml(canonicalUrl)}">
+  <link rel="canonical" href="${escapeHtml(canonicalUrl)}">` : ""}`;
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -270,6 +284,7 @@ function shell({ title, body, script = "" }) {
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0e0e0f">
   <title>${escapeHtml(title)}</title>
+  ${ogTags}
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <style>${THEME_CSS}</style>
@@ -470,23 +485,26 @@ async function handleFiles(fileListLike) {
     let deliveryId;
     let shareUrl;
     let ownerUrl;
+    let shareText;
+    const titleInput = (document.getElementById("title")?.value || "").trim();
+    const deliveryTitle = titleInput || titleFromFilename(files[0].name);
     if (canResume) {
       deliveryId = active.deliveryId;
       shareUrl = active.shareUrl;
       ownerUrl = active.ownerUrl;
+      shareText = active.shareText
+        || ((active.title || deliveryTitle) + " · ShowRunner Delivery\\n" + shareUrl);
       if (statusEl) statusEl.textContent = "Resuming upload…";
     } else {
       if (statusEl) statusEl.textContent = "Creating delivery…";
-      const titleInput = (document.getElementById("title")?.value || "").trim();
       // Share password is only for recipients — never used as Bearer.
       const sharePassword = document.getElementById("share-password")?.value || "";
-      const title = titleInput || titleFromFilename(files[0].name);
       const created = await fetch("/api/deliveries", {
         method: "POST",
         credentials: "include",
         headers: ownerHeaders(true),
         body: JSON.stringify({
-          title,
+          title: deliveryTitle,
           password: sharePassword || null,
         }),
       }).then(readJson);
@@ -494,7 +512,9 @@ async function handleFiles(fileListLike) {
       if (!deliveryId) throw new Error("Delivery was not created.");
       shareUrl = created.shareUrl || (location.origin + "/d/" + deliveryId);
       ownerUrl = created.ownerUrl || ("/o/" + deliveryId);
-      saveActive({ deliveryId, shareUrl, ownerUrl, prints });
+      shareText = created.shareText
+        || (deliveryTitle + " · ShowRunner Delivery\\n" + shareUrl);
+      saveActive({ deliveryId, shareUrl, ownerUrl, shareText, title: deliveryTitle, prints });
     }
 
     if (statusEl) {
@@ -529,7 +549,10 @@ async function handleFiles(fileListLike) {
     clearActive();
     setOverallProgress(100);
     if (statusEl) statusEl.textContent = "Ready to share.";
-    if (shareInput) shareInput.value = shareUrl;
+    if (shareInput) {
+      shareInput.value = shareUrl;
+      shareInput.dataset.shareText = shareText || (deliveryTitle + " · ShowRunner Delivery\\n" + shareUrl);
+    }
     if (manageLink) {
       manageLink.href = ownerUrl;
       manageLink.hidden = false;
@@ -570,7 +593,8 @@ fileInput?.addEventListener("change", () => handleFiles(fileInput.files || []));
 
 copyBtn?.addEventListener("click", async () => {
   try {
-    await navigator.clipboard.writeText(shareInput.value);
+    const text = shareInput?.dataset?.shareText || shareInput.value;
+    await navigator.clipboard.writeText(text);
     copyBtn.textContent = "Copied";
     setTimeout(() => { copyBtn.textContent = "Copy share link"; }, 1200);
   } catch {
@@ -815,7 +839,9 @@ fileInput?.addEventListener("change", () => handleFiles(fileInput.files || []));
 
 copyBtn?.addEventListener("click", async () => {
   try {
-    await navigator.clipboard.writeText(shareInput.value);
+    const text = shareInput?.dataset?.shareText
+      || (${JSON.stringify(delivery.title || "Delivery")} + " · ShowRunner Delivery\\n" + shareInput.value);
+    await navigator.clipboard.writeText(text);
     copyBtn.textContent = "Copied";
     setTimeout(() => { copyBtn.textContent = "Copy share link"; }, 1200);
   } catch {
@@ -1013,11 +1039,16 @@ form?.addEventListener("submit", async (e) => {
   }
 });
 `;
+  const pieceTitle = delivery.title || "Delivery";
+  const pageTitle = `${pieceTitle} · ShowRunner Delivery`;
   return shell({
-    title: `${delivery.title || "Delivery"} · Password`,
+    title: pageTitle,
+    ogTitle: pageTitle,
+    description: "Password-protected ShowRunner Delivery — enter the Password to download files.",
+    canonicalUrl: delivery.shareUrl || "",
     body: `
-      <p class="kicker">Showrunner</p>
-      <h1 class="page-title">${escapeHtml(delivery.title || "Delivery")}</h1>
+      <p class="kicker">ShowRunner Delivery</p>
+      <h1 class="page-title">${escapeHtml(pieceTitle)}</h1>
       <p class="lede">This delivery is password protected. Enter the password to see files.</p>
       <form class="stack" id="gate-form">
         <div>
@@ -1069,11 +1100,19 @@ document.getElementById("download-all")?.addEventListener("click", () => {
        </div>`
     : "";
 
+  const pieceTitle = delivery.title || "Delivery";
+  const pageTitle = `${pieceTitle} · ShowRunner Delivery`;
+  const lede = delivery.note
+    ? String(delivery.note)
+    : "Files ready for download.";
   return shell({
-    title: `${delivery.title || "Delivery"} · ShowRunner`,
+    title: pageTitle,
+    ogTitle: pageTitle,
+    description: `${lede} · ShowRunner Delivery`,
+    canonicalUrl: delivery.shareUrl || "",
     body: `
-      <p class="kicker">Showrunner</p>
-      <h1 class="page-title">${escapeHtml(delivery.title || "Delivery")}</h1>
+      <p class="kicker">ShowRunner Delivery</p>
+      <h1 class="page-title">${escapeHtml(pieceTitle)}</h1>
       <p class="lede">${delivery.note ? escapeHtml(delivery.note) : "Files ready for download."}${passwordProtected ? " · Unlocked" : ""}</p>
       ${downloadAll}
       <ul class="file-list" style="margin-top:14px">

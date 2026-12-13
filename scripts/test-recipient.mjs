@@ -51,9 +51,17 @@ try {
     },
   ).then(readJson);
 
+  assert.match(created.linkPreviewTitle || "", /Locked reel · ShowRunner Delivery/);
+  assert.match(created.shareText || "", /ShowRunner Delivery/);
+  assert.ok((created.shareText || "").includes(created.shareUrl));
+
   const gated = await fetch(created.shareUrl);
   const gatedHtml = await gated.text();
   assert.match(gatedHtml, /password protected/i);
+  assert.match(gatedHtml, /<p class="kicker">ShowRunner Delivery<\/p>/);
+  assert.match(gatedHtml, /<title>Locked reel · ShowRunner Delivery<\/title>/);
+  assert.match(gatedHtml, /property="og:title" content="Locked reel · ShowRunner Delivery"/);
+  assert.match(gatedHtml, /property="og:site_name" content="ShowRunner Delivery"/);
   assert.doesNotMatch(gatedHtml, /master\.mov/);
 
   const bad = await fetch(`${base}/d/${created.id}/unlock`, {
@@ -80,6 +88,9 @@ try {
   });
   const openHtml = await open.text();
   assert.match(openHtml, /master\.mov/);
+  assert.match(openHtml, /<p class="kicker">ShowRunner Delivery<\/p>/);
+  assert.match(openHtml, /<title>Locked reel · ShowRunner Delivery<\/title>/);
+  assert.match(openHtml, /property="og:title" content="Locked reel · ShowRunner Delivery"/);
 
   // Download without token/cookie must fail
   const denied = await fetch(`${base}/d/${created.id}/files/${file.fileId}/download`);

@@ -328,6 +328,8 @@ async function createDelivery(request, env, opts = {}) {
   ).run();
 
   const delivery = await getDelivery(env, id);
+  const shareUrl = new URL(`/d/${id}`, request.url).toString();
+  const linkPreviewTitle = `${title} · ShowRunner Delivery`;
   const payload = {
     id,
     title,
@@ -335,8 +337,11 @@ async function createDelivery(request, env, opts = {}) {
     expiresAt,
     passwordProtected: Boolean(passwordHash),
     createdAt: created,
-    shareUrl: new URL(`/d/${id}`, request.url).toString(),
+    shareUrl,
     ownerUrl: new URL(`/o/${id}`, request.url).toString(),
+    linkPreviewTitle,
+    // Paste into Messages / Slack — preview title comes from the /d/{id} page og:title.
+    shareText: `${linkPreviewTitle}\n${shareUrl}`,
     delivery: publicDelivery(delivery, request, true),
   };
   return json(payload, 201);
@@ -1300,6 +1305,8 @@ function isExpired(delivery) {
 function publicDelivery(row, request, ownerView) {
   if (!row) return null;
   const id = row.id;
+  const shareUrl = new URL(`/d/${id}`, request.url).toString();
+  const linkPreviewTitle = `${row.title || "Delivery"} · ShowRunner Delivery`;
   const out = {
     id,
     title: row.title,
@@ -1307,8 +1314,10 @@ function publicDelivery(row, request, ownerView) {
     createdAt: row.created_at,
     expiresAt: row.expires_at || null,
     passwordProtected: Boolean(row.password_hash),
-    shareUrl: new URL(`/d/${id}`, request.url).toString(),
+    shareUrl,
     ownerUrl: new URL(`/o/${id}`, request.url).toString(),
+    linkPreviewTitle,
+    shareText: `${linkPreviewTitle}\n${shareUrl}`,
   };
   if (ownerView) {
     out.openCount = Number(row.open_count) || 0;
