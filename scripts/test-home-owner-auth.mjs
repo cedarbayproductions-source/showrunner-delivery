@@ -24,7 +24,9 @@ async function startDemoWithSecret(token = "studio-password") {
   });
   const child = spawn(process.execPath, ["scripts/local-demo.mjs"], {
     cwd: root,
-    env: { ...process.env, PORT: String(port), OWNER_API_TOKEN: token },
+    env: { ...process.env, PORT: String(port),
+      DEMO_RESET: "1",
+      DEMO_DB_FILE: `db-test-${port}.json`, OWNER_API_TOKEN: token },
     stdio: ["ignore", "pipe", "pipe"],
   });
   const base = `http://127.0.0.1:${port}`;
@@ -45,30 +47,30 @@ async function startDemoWithSecret(token = "studio-password") {
 const helpers = ownerAuthBrowserHelpersSource();
 assert.match(helpers, /readOwnerPassword/);
 assert.match(helpers, /ensureOwnerSignedIn/);
-assert.match(helpers, /OWNER_SECRET_KEY/);
 assert.match(helpers, /verifyOwnerPassword/);
+assert.match(helpers, /Session cookie carries auth/);
+assert.match(helpers, /do not send human Password as Bearer/);
 assert.doesNotMatch(helpers, /share-password.*Authorization|Authorization.*share-password/);
-// Must not silently Bearer from localStorage when the visible field is empty.
+assert.doesNotMatch(helpers, /localStorage\.getItem\("srDeliverySecret"\)/);
 assert.doesNotMatch(
   helpers,
-  /owner-password"\)\?\.value \|\| localStorage\.getItem\("srDeliverySecret"\)/,
+  /owner-password"\)\?\.value \|\| localStorage/,
 );
 
 const { base, stop } = await startDemoWithSecret("studio-password");
 try {
   const home = await fetch(base + "/").then((r) => r.text());
   assert.match(home, /for="owner-password"/);
-  assert.match(home, /Owner password/);
+  assert.match(home, />Password</);
   assert.match(home, /id="owner-signin-status"/);
   assert.match(home, /id="owner-password-verify"/);
-  assert.match(home, /Not signed in/);
+  assert.match(home, /Not signed in|Password not set yet/);
   assert.match(home, /Share password for recipients/);
   assert.match(home, /Not the owner Password/);
   assert.match(home, /ensureOwnerSignedIn/);
   assert.match(home, /promptOwnerPasswordAfterAuthFailure/);
   assert.match(home, /readOwnerPassword/);
-  // Share field must not be used for Bearer construction in page script
-  assert.match(home, /Share password is only for recipients/);
+  assert.match(home, /do not send human Password as Bearer|Session cookie carries auth/);
   assert.doesNotMatch(home, />Wrong password\.</);
 
   // Wrong Bearer → 401 (what James saw)

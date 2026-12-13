@@ -27,6 +27,8 @@ async function startDemoWithSecret() {
     env: {
       ...process.env,
       PORT: String(port),
+      DEMO_RESET: "1",
+      DEMO_DB_FILE: `db-test-${port}.json`,
       OWNER_API_TOKEN: "studio-password",
     },
     stdio: ["ignore", "pipe", "pipe"],
@@ -67,19 +69,17 @@ async function startDemoWithSecret() {
   try {
     const home = await fetch(base + "/").then((r) => r.text());
     assert.match(home, /for="owner-password"/);
-    assert.match(home, /Owner password/);
-    assert.match(home, /Bootstrap \/ fallback|Saved in this browser only/);
+    assert.match(home, />Password</);
+    assert.match(home, /Password not set yet|Your chosen Password/);
     assert.match(home, /id="owner-signin-status"/);
     assert.match(home, /Not signed in/);
     assert.doesNotMatch(home, /Owner secret/i);
     assert.doesNotMatch(home, /Bearer gate/i);
     assert.doesNotMatch(home, /placeholder="UPLOAD_SECRET"/);
-    assert.match(home, /localStorage\.getItem\(OWNER_SECRET_KEY\)|srDeliverySecret/);
-    assert.match(home, /rememberOwnerPassword|setItem\(OWNER_SECRET_KEY/);
-    assert.match(home, /Owner Password rejected/);
-    assert.doesNotMatch(home, />Wrong password\.</);
+    assert.match(home, /Wrong Password|setup link/i);
     assert.match(home, /Sign in with passkey/);
     assert.match(home, /Add passkey/);
+    assert.match(home, /Change password|owner-password-change-btn/);
 
     // Create with wrong password
     const bad = await fetch(base + "/api/deliveries", {
@@ -105,9 +105,8 @@ async function startDemoWithSecret() {
 
     const owner = await fetch(base + "/o/" + created.id).then((r) => r.text());
     assert.match(owner, /for="owner-password"/);
-    assert.match(owner, /Owner password/);
+    assert.match(owner, />Password</);
     assert.doesNotMatch(owner, /Owner secret/i);
-    assert.match(owner, /srDeliverySecret|OWNER_SECRET_KEY/);
     assert.match(owner, /ensureOwnerSignedIn/);
   } finally {
     stop();

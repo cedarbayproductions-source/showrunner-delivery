@@ -1,17 +1,15 @@
 /**
- * Browser owner-Password + passkey helpers (stringified into home/owner page scripts).
- * Owner Password → Authorization Bearer (OWNER_API_TOKEN / UPLOAD_SECRET).
- * Passkey → HttpOnly sr_owner session cookie (same owner endpoints).
- * Share password is a separate field and must never be sent as Bearer.
+ * Browser owner Password + passkey helpers (stringified into home/owner page scripts).
+ * Human Password → POST /api/owner/session/password → HttpOnly sr_owner session.
+ * Machine OWNER_API_TOKEN is NOT what humans type (Bearer remains for /api/v1 only).
+ * Share password is a separate field and must never be used for owner sign-in.
  */
 export function ownerAuthBrowserHelpersSource() {
   return `
-const OWNER_SECRET_KEY = "srDeliverySecret";
-const OWNER_VERIFIED_KEY = "srDeliverySecretOk";
+const OWNER_VERIFIED_KEY = "srDeliveryAuthOk";
 const OWNER_VIA_KEY = "srDeliveryAuthVia";
 
 function readOwnerPassword() {
-  // Only the Sign-in field — never share-password / recipient gate.
   return (document.getElementById("owner-password")?.value || "").trim();
 }
 
@@ -33,23 +31,6 @@ function ownerAuthVia() {
   return sessionStorage.getItem(OWNER_VIA_KEY) || "";
 }
 
-function rememberOwnerPassword(secret) {
-  if (!secret) return;
-  localStorage.setItem(OWNER_SECRET_KEY, secret);
-  setOwnerVerified(true, "password");
-  updateOwnerSignInStatus();
-}
-
-function clearRememberedOwnerPassword({ clearField } = {}) {
-  localStorage.removeItem(OWNER_SECRET_KEY);
-  setOwnerVerified(false);
-  if (clearField) {
-    const el = document.getElementById("owner-password");
-    if (el) el.value = "";
-  }
-  updateOwnerSignInStatus();
-}
-
 function updateOwnerSignInStatus() {
   const el = document.getElementById("owner-signin-status");
   if (!el) return;
@@ -58,49 +39,50 @@ function updateOwnerSignInStatus() {
     el.className = "hint";
     return;
   }
+  if (typeof passwordConfigured !== "undefined" && !passwordConfigured) {
+    el.textContent = "Password not set yet — open your one-time setup link";
+    el.className = "hint";
+    refreshPasskeyPanel();
+    refreshChangePasswordPanel();
+    return;
+  }
   const via = ownerAuthVia();
-  const has = Boolean(readOwnerPassword());
   if (isOwnerVerified()) {
-    el.textContent = via === "passkey"
-      ? "Signed in with passkey"
-      : via === "session"
-        ? "Signed in"
-        : "Signed in";
+    el.textContent = via === "passkey" ? "Signed in with passkey" : "Signed in";
     el.className = "hint ok";
-  } else if (has) {
-    el.textContent = "Password entered — click Verify or use passkey";
+  } else if (readOwnerPassword()) {
+    el.textContent = "Password entered — click Sign in or use passkey";
     el.className = "hint";
   } else {
-    el.textContent = "Not signed in — use passkey or enter owner Password";
+    el.textContent = "Not signed in — enter Password or use passkey";
     el.className = "hint";
   }
   refreshPasskeyPanel();
+  refreshChangePasswordPanel();
 }
 
 function ownerHeaders(json = true) {
   const headers = {};
   if (json) headers["content-type"] = "application/json";
-  if (typeof secretRequired !== "undefined" && !secretRequired) return headers;
-  const secret = readOwnerPassword();
-  if (secret) headers.Authorization = "Bearer " + secret;
+  // Session cookie carries auth — do not send human Password as Bearer.
   return headers;
 }
 
 function getAuthHeader() {
-  return ownerHeaders(false).Authorization || "";
+  return "";
 }
 
 function humanOwnerError(message) {
   const raw = String(message || "");
-  if (/^unauthorized$/i.test(raw) || /HTTP 401/.test(raw) || /^wrong password\\.?$/i.test(raw)) {
-    return "Owner Password rejected. Use Sign in above — not the share password.";
+  if (/^unauthorized$/i.test(raw) || /HTTP 401/.test(raw)) {
+    return "Wrong Password.";
   }
   return raw || "Something went wrong.";
 }
 
 function isOwnerAuthError(err) {
   const msg = String(err && err.message ? err.message : err || "");
-  return /owner password rejected|wrong password|unauthorized|HTTP 401|passkey/i.test(msg);
+  return /wrong password|unauthorized|HTTP 401|sign in required|password is not set|setup link/i.test(msg);
 }
 
 async function readJson(res) {
@@ -108,10 +90,7 @@ async function readJson(res) {
   let body = {};
   try { body = JSON.parse(text || "{}"); } catch { /* ignore */ }
   if (!res.ok) {
-    if (res.status === 401) {
-      clearRememberedOwnerPassword({ clearField: false });
-      throw new Error(humanOwnerError(body.error || "Unauthorized"));
-    }
+    if (res.status === 401) setOwnerVerified(false);
     throw new Error(humanOwnerError(body.error || ("HTTP " + res.status)));
   }
   return body;
@@ -165,39 +144,32 @@ async function verifyOwnerPassword() {
     updateOwnerSignInStatus();
     return true;
   }
+  if (typeof passwordConfigured !== "undefined" && !passwordConfigured) {
+    throw new Error("Owner Password is not set yet. Open your one-time setup link to choose a Password.");
+  }
   const secret = readOwnerPassword();
   if (!secret) {
     setOwnerVerified(false);
     updateOwnerSignInStatus();
-    const el = document.getElementById("owner-password");
-    if (el) el.focus();
-    throw new Error("Enter the owner Password under Sign in (not the share password).");
+    document.getElementById("owner-password")?.focus();
+    throw new Error("Enter your Password.");
   }
   const res = await fetch("/api/owner/session/password", {
     method: "POST",
     credentials: "include",
-    headers: {
-      "content-type": "application/json",
-      Authorization: "Bearer " + secret,
-    },
+    headers: { "content-type": "application/json" },
     body: JSON.stringify({ password: secret }),
   });
-  if (res.status === 401) {
-    clearRememberedOwnerPassword({ clearField: false });
-    const el = document.getElementById("owner-password");
-    if (el) {
-      el.select();
-      el.focus();
-    }
-    throw new Error("Owner Password rejected. Use Sign in above — not the share password.");
-  }
+  const body = await res.json().catch(() => ({}));
   if (!res.ok) {
-    const text = await res.text();
-    let body = {};
-    try { body = JSON.parse(text || "{}"); } catch { /* ignore */ }
-    throw new Error(humanOwnerError(body.error || ("HTTP " + res.status)));
+    setOwnerVerified(false);
+    document.getElementById("owner-password")?.select();
+    throw new Error(humanOwnerError(body.error || "Wrong Password."));
   }
-  rememberOwnerPassword(secret);
+  setOwnerVerified(true, body.via || "password");
+  const field = document.getElementById("owner-password");
+  if (field) field.value = "";
+  updateOwnerSignInStatus();
   return true;
 }
 
@@ -206,8 +178,12 @@ async function tryOwnerSessionCookie() {
     const res = await fetch("/api/owner/session", { credentials: "include" });
     if (!res.ok) return false;
     const body = await res.json();
+    if (typeof passwordConfigured === "undefined" || body.passwordConfigured != null) {
+      // Keep page flag in sync when possible
+      if (body.passwordConfigured === true) window.__passwordConfigured = true;
+    }
     if (body.signedIn) {
-      setOwnerVerified(true, body.via === "passkey" ? "passkey" : "session");
+      setOwnerVerified(true, body.via === "session" || body.via === "passkey" ? body.via : "session");
       updateOwnerSignInStatus();
       return true;
     }
@@ -219,23 +195,19 @@ async function tryOwnerSessionCookie() {
 
 async function ensureOwnerSignedIn() {
   if (typeof secretRequired !== "undefined" && !secretRequired) return true;
-  if (isOwnerVerified() && (readOwnerPassword() || ownerAuthVia() === "passkey" || ownerAuthVia() === "session")) {
-    return true;
-  }
+  if (isOwnerVerified()) return true;
   if (await tryOwnerSessionCookie()) return true;
   return verifyOwnerPassword();
 }
 
 function promptOwnerPasswordAfterAuthFailure(errEl, statusEl) {
-  clearRememberedOwnerPassword({ clearField: false });
-  const msg = "Sign in required. Use passkey or enter owner Password (not the share password), then try again.";
+  setOwnerVerified(false);
+  const msg = (typeof passwordConfigured !== "undefined" && !passwordConfigured)
+    ? "Owner Password is not set yet. Open your one-time setup link."
+    : "Sign in required. Enter Password or use passkey, then try again.";
   if (errEl) errEl.textContent = msg;
   if (statusEl) statusEl.textContent = msg;
-  const el = document.getElementById("owner-password");
-  if (el) {
-    el.focus();
-    el.select();
-  }
+  document.getElementById("owner-password")?.focus();
   updateOwnerSignInStatus();
 }
 
@@ -310,7 +282,6 @@ async function registerPasskey() {
   });
   const verifyBody = await verifyRes.json().catch(() => ({}));
   if (!verifyRes.ok) throw new Error(verifyBody.error || "Passkey registration failed.");
-  setOwnerVerified(true, ownerAuthVia() || "password");
   await refreshPasskeyPanel();
   return verifyBody.passkey;
 }
@@ -324,6 +295,39 @@ function guessBrowserDeviceName() {
   return "Passkey";
 }
 
+async function changeOwnerPassword() {
+  await ensureOwnerSignedIn();
+  const current = (document.getElementById("owner-password-current")?.value || "").trim();
+  const next = (document.getElementById("owner-password-new")?.value || "").trim();
+  const again = (document.getElementById("owner-password-new2")?.value || "").trim();
+  if (next !== again) throw new Error("New Passwords do not match.");
+  const res = await fetch("/api/owner/password", {
+    method: "POST",
+    credentials: "include",
+    headers: ownerHeaders(true),
+    body: JSON.stringify({ currentPassword: current, password: next }),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error || "Could not change Password.");
+  const cur = document.getElementById("owner-password-current");
+  const n1 = document.getElementById("owner-password-new");
+  const n2 = document.getElementById("owner-password-new2");
+  if (cur) cur.value = "";
+  if (n1) n1.value = "";
+  if (n2) n2.value = "";
+  setOwnerVerified(true, "password");
+  if (typeof passwordConfigured !== "undefined") passwordConfigured = true;
+  updateOwnerSignInStatus();
+  return true;
+}
+
+function refreshChangePasswordPanel() {
+  const wrap = document.getElementById("owner-change-password");
+  if (!wrap) return;
+  const ready = isOwnerVerified() && (typeof passwordConfigured === "undefined" || passwordConfigured);
+  wrap.hidden = !ready;
+}
+
 async function refreshPasskeyPanel() {
   const list = document.getElementById("owner-passkey-list");
   const wrap = document.getElementById("owner-passkey-panel");
@@ -334,9 +338,9 @@ async function refreshPasskeyPanel() {
   }
   wrap.hidden = false;
   const addBtn = document.getElementById("owner-passkey-add");
-  if (addBtn) addBtn.disabled = !isOwnerVerified() && !readOwnerPassword();
+  if (addBtn) addBtn.disabled = !isOwnerVerified();
   if (!list) return;
-  if (!isOwnerVerified() && !readOwnerPassword()) {
+  if (!isOwnerVerified()) {
     list.innerHTML = "<li class=\\"hint\\">Sign in with Password once, then Add passkey.</li>";
     return;
   }
@@ -396,12 +400,15 @@ function initOwnerPasswordField() {
   const passwordInput = document.getElementById("owner-password");
   const err = document.getElementById("owner-signin-error");
   if (passwordInput) {
-    const saved = localStorage.getItem(OWNER_SECRET_KEY) || "";
-    if (saved && !passwordInput.value) passwordInput.value = saved;
-    setOwnerVerified(false);
     passwordInput.addEventListener("input", () => {
       setOwnerVerified(false);
       updateOwnerSignInStatus();
+    });
+    passwordInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        document.getElementById("owner-password-verify")?.click();
+      }
     });
   }
   document.getElementById("owner-password-verify")?.addEventListener("click", async () => {
@@ -414,11 +421,13 @@ function initOwnerPasswordField() {
     }
   });
   document.getElementById("owner-password-clear")?.addEventListener("click", async () => {
-    clearRememberedOwnerPassword({ clearField: true });
+    setOwnerVerified(false);
+    if (passwordInput) passwordInput.value = "";
     try {
       await fetch("/api/owner/session/logout", { method: "POST", credentials: "include" });
     } catch { /* ignore */ }
     if (err) err.textContent = "";
+    updateOwnerSignInStatus();
   });
   document.getElementById("owner-passkey-signin")?.addEventListener("click", async () => {
     if (err) err.textContent = "";
@@ -438,10 +447,30 @@ function initOwnerPasswordField() {
       if (err) err.textContent = humanOwnerError(error.message);
     }
   });
+  document.getElementById("owner-password-change-btn")?.addEventListener("click", async () => {
+    const changeErr = document.getElementById("owner-change-error");
+    if (changeErr) changeErr.textContent = "";
+    try {
+      await changeOwnerPassword();
+      if (changeErr) changeErr.textContent = "";
+      const ok = document.getElementById("owner-change-ok");
+      if (ok) {
+        ok.textContent = "Password updated.";
+        setTimeout(() => { ok.textContent = ""; }, 2000);
+      }
+    } catch (error) {
+      if (changeErr) changeErr.textContent = humanOwnerError(error.message);
+    }
+  });
   const passkeySignIn = document.getElementById("owner-passkey-signin");
   if (passkeySignIn && !passkeysSupported()) {
     passkeySignIn.disabled = true;
     passkeySignIn.title = "Passkeys not supported in this browser";
+  }
+  // Hide password field actions until setup is done
+  if (typeof passwordConfigured !== "undefined" && !passwordConfigured) {
+    document.getElementById("owner-password-verify")?.setAttribute("disabled", "disabled");
+    if (passwordInput) passwordInput.disabled = true;
   }
   tryOwnerSessionCookie().finally(() => {
     updateOwnerSignInStatus();

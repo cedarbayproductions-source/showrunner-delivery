@@ -306,7 +306,14 @@ export function expiredPage({ title = "Delivery" } = {}) {
   });
 }
 
-export function ownerHomePage({ deliveries = [], ownerSecretRequired = false, passkeysEnabled = false, passkeyCount = 0 } = {}) {
+export function ownerHomePage({
+  deliveries = [],
+  ownerSecretRequired = false,
+  passwordConfigured = false,
+  passkeysEnabled = false,
+  passkeyCount = 0,
+  minPasswordLength = 8,
+} = {}) {
   const list = deliveries.length
     ? `<ul class="delivery-list" id="delivery-list">
         ${deliveries.map((d) => `
@@ -321,28 +328,42 @@ export function ownerHomePage({ deliveries = [], ownerSecretRequired = false, pa
       </ul>`
     : `<p class="hint" id="empty-list">No deliveries yet. Drop files above.</p>`;
 
+  const setupNotice = ownerSecretRequired && !passwordConfigured
+    ? `<p class="error" id="owner-setup-needed">Password not set yet. Open the one-time setup link from deploy to choose your Password (expires in 15 minutes).</p>`
+    : "";
+
   const ownerPasswordBlock = ownerSecretRequired
     ? `<p class="section-label">Sign in</p>
        <div class="stack" style="margin-bottom:18px">
+         ${setupNotice}
          <div>
-           <label class="field-label" for="owner-password">Owner password</label>
-           <input class="field" id="owner-password" type="password" autocomplete="current-password" placeholder="Owner password" spellcheck="false">
+           <label class="field-label" for="owner-password">Password</label>
+           <input class="field" id="owner-password" type="password" autocomplete="current-password" placeholder="Password" spellcheck="false" ${passwordConfigured ? "" : "disabled"}>
            <p class="signin-status hint" id="owner-signin-status">Not signed in</p>
            <p class="error" id="owner-signin-error"></p>
-           <p class="hint">Bootstrap / fallback. Separate from the optional share password below. Machine API still uses Bearer Password.</p>
+           <p class="hint">Your chosen Password — not the share password below. Stays signed in about 14 days on this device.</p>
          </div>
          <div class="actions row signin-row">
-           <button type="button" class="btn btn-secondary" id="owner-password-verify">Verify</button>
-           <button type="button" class="btn btn-secondary" id="owner-password-clear">Clear saved</button>
+           <button type="button" class="btn btn-primary" id="owner-password-verify" ${passwordConfigured ? "" : "disabled"}>Sign in</button>
+           <button type="button" class="btn btn-secondary" id="owner-password-clear">Sign out</button>
          </div>
          <div class="actions row signin-row">
-           <button type="button" class="btn btn-primary" id="owner-passkey-signin">Sign in with passkey</button>
+           <button type="button" class="btn btn-secondary" id="owner-passkey-signin">Sign in with passkey</button>
            <button type="button" class="btn btn-secondary" id="owner-passkey-add">Add passkey</button>
          </div>
          <div id="owner-passkey-panel" ${passkeysEnabled ? "" : "hidden"}>
            <p class="field-label">Passkeys${passkeyCount ? ` · ${passkeyCount}` : ""}</p>
            <ul class="passkey-list" id="owner-passkey-list"></ul>
-           <p class="hint">Works with Face ID / Touch ID on this device after you Verify with Password once.</p>
+           <p class="hint">Optional Face ID / Touch ID after you Sign in with Password once.</p>
+         </div>
+         <div id="owner-change-password" hidden class="stack">
+           <p class="field-label">Change password</p>
+           <input class="field" id="owner-password-current" type="password" autocomplete="current-password" placeholder="Current Password" spellcheck="false">
+           <input class="field" id="owner-password-new" type="password" autocomplete="new-password" placeholder="New Password (min ${minPasswordLength})" spellcheck="false">
+           <input class="field" id="owner-password-new2" type="password" autocomplete="new-password" placeholder="Confirm new Password" spellcheck="false">
+           <button type="button" class="btn btn-secondary" id="owner-password-change-btn">Update Password</button>
+           <p class="error" id="owner-change-error"></p>
+           <p class="hint ok" id="owner-change-ok"></p>
          </div>
        </div>
        <hr class="rule">`
@@ -351,6 +372,7 @@ export function ownerHomePage({ deliveries = [], ownerSecretRequired = false, pa
   const script = `
 const PART_SIZE = ${PART_SIZE};
 const secretRequired = ${ownerSecretRequired ? "true" : "false"};
+let passwordConfigured = ${passwordConfigured ? "true" : "false"};
 const ACTIVE_KEY = "srDeliveryActive";
 const drop = document.getElementById("home-drop");
 const fileInput = document.getElementById("home-file-input");
@@ -612,7 +634,15 @@ initOwnerPasswordField();
   });
 }
 
-export function ownerDeliveryPage({ delivery, files = [], ownerSecretRequired = false, passkeysEnabled = false, passkeyCount = 0 } = {}) {
+export function ownerDeliveryPage({
+  delivery,
+  files = [],
+  ownerSecretRequired = false,
+  passwordConfigured = false,
+  passkeysEnabled = false,
+  passkeyCount = 0,
+  minPasswordLength = 8,
+} = {}) {
   const id = delivery.id;
   const shareUrl = delivery.shareUrl || "";
   const opened = delivery.openCount > 0
@@ -632,28 +662,42 @@ export function ownerDeliveryPage({ delivery, files = [], ownerSecretRequired = 
       </div>
     </li>`).join("");
 
+  const setupNotice = ownerSecretRequired && !passwordConfigured
+    ? `<p class="error">Password not set yet. Open the one-time setup link from deploy to choose your Password.</p>`
+    : "";
+
   const ownerPasswordBlock = ownerSecretRequired
     ? `<p class="section-label">Sign in</p>
       <div class="stack" style="margin-bottom:18px">
+        ${setupNotice}
         <div>
-          <label class="field-label" for="owner-password">Owner password</label>
-          <input class="field" id="owner-password" type="password" autocomplete="current-password" placeholder="Owner password" spellcheck="false">
+          <label class="field-label" for="owner-password">Password</label>
+          <input class="field" id="owner-password" type="password" autocomplete="current-password" placeholder="Password" spellcheck="false" ${passwordConfigured ? "" : "disabled"}>
           <p class="signin-status hint" id="owner-signin-status">Not signed in</p>
           <p class="error" id="owner-signin-error"></p>
-          <p class="hint">Bootstrap / fallback. Machine API still uses Bearer Password.</p>
+          <p class="hint">Your chosen Password. Stays signed in about 14 days on this device.</p>
         </div>
         <div class="actions row signin-row">
-          <button type="button" class="btn btn-secondary" id="owner-password-verify">Verify</button>
-          <button type="button" class="btn btn-secondary" id="owner-password-clear">Clear saved</button>
+          <button type="button" class="btn btn-primary" id="owner-password-verify" ${passwordConfigured ? "" : "disabled"}>Sign in</button>
+          <button type="button" class="btn btn-secondary" id="owner-password-clear">Sign out</button>
         </div>
         <div class="actions row signin-row">
-          <button type="button" class="btn btn-primary" id="owner-passkey-signin">Sign in with passkey</button>
+          <button type="button" class="btn btn-secondary" id="owner-passkey-signin">Sign in with passkey</button>
           <button type="button" class="btn btn-secondary" id="owner-passkey-add">Add passkey</button>
         </div>
         <div id="owner-passkey-panel" ${passkeysEnabled ? "" : "hidden"}>
           <p class="field-label">Passkeys${passkeyCount ? ` · ${passkeyCount}` : ""}</p>
           <ul class="passkey-list" id="owner-passkey-list"></ul>
-          <p class="hint">Works with Face ID / Touch ID on this device after you Verify with Password once.</p>
+          <p class="hint">Optional Face ID / Touch ID after you Sign in with Password once.</p>
+        </div>
+        <div id="owner-change-password" hidden class="stack">
+          <p class="field-label">Change password</p>
+          <input class="field" id="owner-password-current" type="password" autocomplete="current-password" placeholder="Current Password" spellcheck="false">
+          <input class="field" id="owner-password-new" type="password" autocomplete="new-password" placeholder="New Password (min ${minPasswordLength})" spellcheck="false">
+          <input class="field" id="owner-password-new2" type="password" autocomplete="new-password" placeholder="Confirm new Password" spellcheck="false">
+          <button type="button" class="btn btn-secondary" id="owner-password-change-btn">Update Password</button>
+          <p class="error" id="owner-change-error"></p>
+          <p class="hint ok" id="owner-change-ok"></p>
         </div>
       </div>
       <hr class="rule">`
@@ -663,6 +707,7 @@ export function ownerDeliveryPage({ delivery, files = [], ownerSecretRequired = 
 const deliveryId = ${JSON.stringify(id)};
 const PART_SIZE = ${PART_SIZE};
 const secretRequired = ${ownerSecretRequired ? "true" : "false"};
+let passwordConfigured = ${passwordConfigured ? "true" : "false"};
 const shareInput = document.getElementById("share-url");
 const copyBtn = document.getElementById("copy-share");
 const drop = document.getElementById("drop");
@@ -852,6 +897,84 @@ initOwnerPasswordField();
         <a class="btn btn-secondary" href="/">All deliveries</a>
         <button type="button" class="btn btn-danger" id="delete-delivery">Delete delivery</button>
       </div>
+    `,
+    script,
+  });
+}
+
+export function ownerSetupPage({
+  token = "",
+  valid = false,
+  error = "",
+  minLength = 8,
+  passwordConfigured = false,
+} = {}) {
+  const script = `
+const token = ${JSON.stringify(token)};
+const form = document.getElementById("setup-form");
+const errEl = document.getElementById("setup-error");
+const go = document.getElementById("setup-go");
+form?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (errEl) errEl.textContent = "";
+  const password = document.getElementById("setup-password").value;
+  const again = document.getElementById("setup-password2").value;
+  if (password !== again) {
+    if (errEl) errEl.textContent = "Passwords do not match.";
+    return;
+  }
+  go.disabled = true;
+  try {
+    const res = await fetch("/api/owner/setup", {
+      method: "POST",
+      credentials: "include",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ token, password }),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.error || ("HTTP " + res.status));
+    location.href = "/";
+  } catch (error) {
+    if (errEl) errEl.textContent = error.message || "Could not set Password.";
+    go.disabled = false;
+  }
+});
+`;
+
+  if (!valid) {
+    return shell({
+      title: "Setup link · ShowRunner Delivery",
+      body: `
+        <p class="kicker">Showrunner</p>
+        <h1 class="page-title">Setup link</h1>
+        <p class="lede">${escapeHtml(error || "This setup link is invalid or expired.")}</p>
+        <p class="hint">Ask deploy to mint a new one-time link (valid 15 minutes).</p>
+        <a class="btn btn-secondary" href="/">Owner home</a>
+      `,
+    });
+  }
+
+  return shell({
+    title: "Choose Password · ShowRunner Delivery",
+    body: `
+      <p class="kicker">Showrunner</p>
+      <h1 class="page-title">Choose Password</h1>
+      <p class="lede">${passwordConfigured
+        ? "This will replace the current owner Password."
+        : "Pick a Password you can remember. This is what you type to sign in — not a long API token."}</p>
+      <form class="stack" id="setup-form">
+        <div>
+          <label class="field-label" for="setup-password">Password</label>
+          <input class="field" id="setup-password" type="password" autocomplete="new-password" required minlength="${minLength}" spellcheck="false">
+          <p class="hint">At least ${minLength} characters. No other composition rules.</p>
+        </div>
+        <div>
+          <label class="field-label" for="setup-password2">Confirm Password</label>
+          <input class="field" id="setup-password2" type="password" autocomplete="new-password" required minlength="${minLength}" spellcheck="false">
+        </div>
+        <button type="submit" class="btn btn-primary" id="setup-go">Save Password</button>
+        <p class="error" id="setup-error"></p>
+      </form>
     `,
     script,
   });

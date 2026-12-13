@@ -37,7 +37,12 @@ export async function startDemo() {
   const port = await findPort();
   const child = spawn(process.execPath, ["scripts/local-demo.mjs"], {
     cwd: root,
-    env: { ...process.env, PORT: String(port) },
+    env: {
+      ...process.env,
+      PORT: String(port),
+      DEMO_RESET: "1",
+      DEMO_DB_FILE: `db-test-${port}.json`,
+    },
     stdio: ["ignore", "pipe", "pipe"],
   });
   let stderr = "";

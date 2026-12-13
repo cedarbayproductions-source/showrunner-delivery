@@ -17,14 +17,17 @@ UI matches the ShowRunner **Show Brief** look (dark charcoal canvas, gold `SHOWR
 | `/d/{id}/files/{fileId}/download` | Stream from R2 (requires unlock cookie or `?token=` when password-protected) |
 | `/api/v1/*` | Machine upload API (`OWNER_API_TOKEN`) for Cut Review / Mac helper |
 
-Ids are 32 hex chars (unguessable). When `OWNER_API_TOKEN` or `UPLOAD_SECRET` is set, the owner UI asks for a **Password** (bootstrap / fallback) and can register a **passkey** for Face ID / Touch ID on that device. Passkey sign-in sets an HttpOnly `sr_owner` session cookie (14 days). Machine `/api/v1/*` stays **Bearer only** (Cut Review / Mac helper unchanged). Env var names stay the same.
+Ids are 32 hex chars (unguessable). Owner UI uses a **human-chosen Password** (PBKDF2 in D1, min 8 chars) that sets an HttpOnly `sr_owner` session (~14 days). Optional **passkeys** (Face ID / Touch ID). Machine `/api/v1/*` stays **Bearer `OWNER_API_TOKEN`** for Cut Review / Mac helper — that token is **not** what editors type.
 
-### Register the first passkey (James)
+### First-time Password setup (James)
 
-1. Open the Delivery home URL on iPhone Safari or Mac Safari/Chrome.  
-2. Under **Sign in**, enter the owner **Password** (same value as `OWNER_API_TOKEN`) → **Verify** until status shows **Signed in**.  
-3. Tap **Add passkey** → confirm with Face ID / Touch ID.  
-4. The passkey appears in the list. Later visits: **Sign in with passkey** (no Password typing). Password remains available as fallback; remove passkeys from the same list.
+1. Deploy worker mints a one-time link (15 minutes, single use):  
+   `POST /api/v1/owner/setup-link` with `Authorization: Bearer <OWNER_API_TOKEN>`  
+   or `npm run mint-setup-link -- --base https://….workers.dev --token "$OWNER_API_TOKEN"`
+2. Open the printed `/setup/…` URL on your phone or Mac.
+3. Choose a Password you can remember → **Save Password** (you land signed in).
+4. Later visits: type that **Password** → **Sign in** (or **Sign in with passkey** after you add one).  
+   Use **Change password** when already signed in. Machine Bearer stays for Cut Review / helper.
 
 ## Quick local demo
 

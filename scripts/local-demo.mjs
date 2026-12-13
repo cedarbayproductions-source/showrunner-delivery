@@ -21,7 +21,15 @@ const { default: worker } = await import(pathToFileURL(path.join(root, "src/inde
 class LocalDB {
   constructor(file) {
     this.file = file;
-    this.data = { deliveries: [], files: [], unlock_attempts: [], owner_passkeys: [], webauthn_challenges: [] };
+    this.data = {
+      deliveries: [],
+      files: [],
+      unlock_attempts: [],
+      owner_passkeys: [],
+      webauthn_challenges: [],
+      owner_account: [],
+      owner_setup_tokens: [],
+    };
     if (fs.existsSync(file)) {
       try {
         this.data = JSON.parse(fs.readFileSync(file, "utf8"));
@@ -34,6 +42,8 @@ class LocalDB {
     this.data.unlock_attempts ??= [];
     this.data.owner_passkeys ??= [];
     this.data.webauthn_challenges ??= [];
+    this.data.owner_account ??= [];
+    this.data.owner_setup_tokens ??= [];
   }
   save() {
     fs.writeFileSync(this.file, JSON.stringify(this.data, null, 2));
@@ -299,12 +309,76 @@ class LocalStatement {
       return [{ c: this.db.data.owner_passkeys.length }];
     }
 
+    if (/^SELECT \* FROM owner_account WHERE id/i.test(sql)) {
+      return this.db.data.owner_account.filter((r) => r.id === p[0]);
+    }
+
+    if (/^INSERT INTO owner_account/i.test(sql)) {
+      this.db.data.owner_account.push({
+        id: p[0],
+        password_hash: p[1],
+        password_salt: p[2],
+        password_iters: p[3],
+        created_at: p[4],
+        updated_at: p[5],
+      });
+      this.db.save();
+      return [];
+    }
+
+    if (/^UPDATE owner_account\s+SET password_hash/i.test(sql)) {
+      const row = this.db.data.owner_account.find((r) => r.id === p[4]);
+      if (row) {
+        row.password_hash = p[0];
+        row.password_salt = p[1];
+        row.password_iters = p[2];
+        row.updated_at = p[3];
+        this.db.save();
+      }
+      return [];
+    }
+
+    if (/^DELETE FROM owner_setup_tokens WHERE used_at IS NULL/i.test(sql)) {
+      this.db.data.owner_setup_tokens = this.db.data.owner_setup_tokens.filter((r) => r.used_at);
+      this.db.save();
+      return [];
+    }
+
+    if (/^INSERT INTO owner_setup_tokens/i.test(sql)) {
+      this.db.data.owner_setup_tokens.push({
+        id: p[0],
+        token_hash: p[1],
+        expires_at: p[2],
+        used_at: null,
+        created_at: p[3],
+      });
+      this.db.save();
+      return [];
+    }
+
+    if (/^SELECT \* FROM owner_setup_tokens WHERE token_hash/i.test(sql)) {
+      return this.db.data.owner_setup_tokens.filter((r) => r.token_hash === p[0]);
+    }
+
+    if (/^UPDATE owner_setup_tokens SET used_at/i.test(sql)) {
+      const row = this.db.data.owner_setup_tokens.find((r) => r.id === p[1]);
+      if (row) {
+        row.used_at = p[0];
+        this.db.save();
+      }
+      return [];
+    }
+
     console.warn("Unhandled SQL in local demo:", sql.slice(0, 120));
     return [];
   }
 }
 
-const db = new LocalDB(path.join(dataDir, "db.json"));
+const dbFile = path.join(dataDir, process.env.DEMO_DB_FILE || "db.json");
+if (process.env.DEMO_RESET === "1" && fs.existsSync(dbFile)) {
+  fs.unlinkSync(dbFile);
+}
+const db = new LocalDB(dbFile);
 const env = {
   MOCK_MODE: "1",
   DB: db,

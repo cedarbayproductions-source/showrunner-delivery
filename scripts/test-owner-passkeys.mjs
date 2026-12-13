@@ -43,6 +43,8 @@ async function startDemoWithSecret() {
     env: {
       ...process.env,
       PORT: String(port),
+      DEMO_RESET: "1",
+      DEMO_DB_FILE: `db-test-${port}.json`,
       OWNER_API_TOKEN: TOKEN,
       DOWNLOAD_TOKEN_SECRET: "demo-download-secret",
     },

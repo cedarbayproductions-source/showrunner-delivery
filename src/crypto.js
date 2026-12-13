@@ -57,10 +57,32 @@ function timingSafeEqualHex(a, b) {
   return timingSafeEqualBytes(new TextEncoder().encode(aa), new TextEncoder().encode(bb));
 }
 
+export const OWNER_PASSWORD_MIN_LEN = 8;
+
 export function cleanPassword(value) {
   if (typeof value !== "string") return "";
   // Allow spaces inside; trim ends. Cap length for DoS.
   return value.trim().slice(0, 200);
+}
+
+/** Human owner Password rules: min length only (no composition rules). */
+export function validateOwnerPassword(password) {
+  const pwd = cleanPassword(password);
+  if (!pwd) return { ok: false, error: "Enter a Password." };
+  if (pwd.length < OWNER_PASSWORD_MIN_LEN) {
+    return { ok: false, error: `Password must be at least ${OWNER_PASSWORD_MIN_LEN} characters.` };
+  }
+  return { ok: true, password: pwd };
+}
+
+export async function sha256Hex(value) {
+  const bytes = typeof value === "string" ? new TextEncoder().encode(value) : value;
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return bytesToHex(new Uint8Array(digest));
+}
+
+export function randomTokenHex(byteLength = 32) {
+  return bytesToHex(crypto.getRandomValues(new Uint8Array(byteLength)));
 }
 
 export async function hashPassword(password) {

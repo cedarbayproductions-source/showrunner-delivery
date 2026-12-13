@@ -6,6 +6,7 @@ import {
   recipientGatePage,
   notFoundPage,
   expiredPage,
+  ownerSetupPage,
 } from "./pages.js";
 import {
   ID_PATTERN,
@@ -34,6 +35,8 @@ import {
   ownerSessionSetCookieHeader,
   ownerSessionClearCookieHeader,
   cookieSecureForRequest,
+  validateOwnerPassword,
+  OWNER_PASSWORD_MIN_LEN,
 } from "./crypto.js";
 import {
   buildRegistrationOptions,
@@ -41,6 +44,19 @@ import {
   verifyRegistration,
   verifyAuthentication,
 } from "./webauthn.js";
+import {
+  ownerPasswordConfigured,
+  ownerGateRequired,
+  verifyOwnerSignInPassword,
+  setOwnerPassword,
+  mintOwnerSetupToken,
+  consumeOwnerSetupToken,
+  peekOwnerSetupToken,
+  ownerSignInRateLimited,
+  recordOwnerSignInFailure,
+  clearOwnerSignInFailures,
+  verifyHumanOwnerPassword,
+} from "./owner-account.js";
 
 const UNLOCK_WINDOW_MS = 15 * 60 * 1000;
 const UNLOCK_MAX_ATTEMPTS = 8;
@@ -125,14 +141,30 @@ async function route(request, env) {
     return json({ delivery: publicDelivery(delivery, request, true), files: files.map(publicFile) });
   }
 
+  const setupPage = path.match(/^\/setup\/([0-9a-f]{64})$/i);
+  if (setupPage && request.method === "GET") {
+    const peek = await peekOwnerSetupToken(env, setupPage[1]);
+    return html(ownerSetupPage({
+      token: setupPage[1].toLowerCase(),
+      valid: peek.ok,
+      error: peek.ok ? "" : peek.error,
+      minLength: OWNER_PASSWORD_MIN_LEN,
+      passwordConfigured: await ownerPasswordConfigured(env),
+    }));
+  }
+
   if (path === "/" && request.method === "GET") {
     const deliveries = await listDeliveries(env);
     const passkeyCount = await countOwnerPasskeys(env);
+    const passwordConfigured = await ownerPasswordConfigured(env);
+    const gated = await ownerGateRequired(env);
     return html(ownerHomePage({
       deliveries,
-      ownerSecretRequired: Boolean(env.UPLOAD_SECRET || env.OWNER_API_TOKEN),
-      passkeysEnabled: Boolean(env.UPLOAD_SECRET || env.OWNER_API_TOKEN),
+      ownerSecretRequired: gated,
+      passwordConfigured,
+      passkeysEnabled: gated,
       passkeyCount,
+      minPasswordLength: OWNER_PASSWORD_MIN_LEN,
     }));
   }
 
@@ -142,12 +174,16 @@ async function route(request, env) {
     if (!delivery) return html(notFoundPage(), 404);
     const files = await listFiles(env, delivery.id);
     const passkeyCount = await countOwnerPasskeys(env);
+    const passwordConfigured = await ownerPasswordConfigured(env);
+    const gated = await ownerGateRequired(env);
     return html(ownerDeliveryPage({
       delivery: publicDelivery(delivery, request, true),
       files: files.map(publicFile),
-      ownerSecretRequired: Boolean(env.UPLOAD_SECRET || env.OWNER_API_TOKEN),
-      passkeysEnabled: Boolean(env.UPLOAD_SECRET || env.OWNER_API_TOKEN),
+      ownerSecretRequired: gated,
+      passwordConfigured,
+      passkeysEnabled: gated,
       passkeyCount,
+      minPasswordLength: OWNER_PASSWORD_MIN_LEN,
     }));
   }
 
@@ -203,17 +239,30 @@ async function machineApi(request, env, url) {
     return deleteDelivery(request, env, patch[1].toLowerCase(), { machine: true });
   }
 
+  // POST /api/v1/owner/setup-link — mint one-time Password setup URL (15 min, single use)
+  if (url.pathname === "/api/v1/owner/setup-link" && request.method === "POST") {
+    const minted = await mintOwnerSetupToken(env);
+    const setupUrl = new URL(`/setup/${minted.token}`, request.url).toString();
+    return json({
+      setupUrl,
+      expiresAt: minted.expiresAt,
+      expiresInSeconds: minted.expiresInSeconds,
+      passwordConfigured: await ownerPasswordConfigured(env),
+    });
+  }
+
   return json({ error: "Unknown machine API route." }, 404);
 }
 
 /* ───────────────────── Auth ───────────────────── */
 
 async function ownerAuthorized(request, env) {
-  // Prefer OWNER_API_TOKEN; fall back to UPLOAD_SECRET (Cut Review pattern).
+  const gated = await ownerGateRequired(env);
+  if (!gated) return true; // open owner surface in local/mock when unset
+  // Machine Bearer (OWNER_API_TOKEN) — Cut Review / helper / deploy fallback.
   const secret = env.OWNER_API_TOKEN || env.UPLOAD_SECRET || "";
-  if (!secret) return true; // open owner surface in local/mock when unset
-  if (bearerMatches(request.headers.get("Authorization"), secret)) return true;
-  // Passkey (or Password bootstrap) session cookie — browser owner UI only.
+  if (secret && bearerMatches(request.headers.get("Authorization"), secret)) return true;
+  // Human Password or passkey session cookie.
   const session = readOwnerSessionCookie(request);
   if (session && (await verifyOwnerSessionToken(env, session))) return true;
   return false;
@@ -807,36 +856,65 @@ async function handleOwnerPasskeyRoutes(request, env, url) {
   const path = url.pathname;
 
   if (path === "/api/owner/session" && request.method === "GET") {
+    const gated = await ownerGateRequired(env);
+    const passwordConfigured = await ownerPasswordConfigured(env);
+    if (!gated) {
+      return json({
+        signedIn: true,
+        via: "open",
+        passkeysEnabled: false,
+        passwordConfigured: false,
+        needsSetup: false,
+      });
+    }
     const secret = env.OWNER_API_TOKEN || env.UPLOAD_SECRET || "";
-    if (!secret) return json({ signedIn: true, via: "open", passkeysEnabled: false });
-    const bearerOk = bearerMatches(request.headers.get("Authorization"), secret);
+    const bearerOk = Boolean(secret && bearerMatches(request.headers.get("Authorization"), secret));
     const session = readOwnerSessionCookie(request);
     const cookieOk = Boolean(session && (await verifyOwnerSessionToken(env, session)));
     return json({
       signedIn: bearerOk || cookieOk,
-      via: bearerOk ? "password" : cookieOk ? "passkey" : "none",
+      via: cookieOk ? "session" : bearerOk ? "machine" : "none",
       passkeysEnabled: true,
+      passwordConfigured,
+      needsSetup: !passwordConfigured,
       passkeyCount: await countOwnerPasskeys(env),
+      minPasswordLength: OWNER_PASSWORD_MIN_LEN,
     });
   }
 
   if (path === "/api/owner/session/password" && request.method === "POST") {
-    const secret = env.OWNER_API_TOKEN || env.UPLOAD_SECRET || "";
-    if (!secret) {
+    const gated = await ownerGateRequired(env);
+    if (!gated) {
       return jsonWithOwnerCookie(request, env, { ok: true, via: "open" });
     }
-    if (!bearerMatches(request.headers.get("Authorization"), secret)) {
-      // Also accept JSON body password for convenience
-      let body = {};
-      try {
-        body = await request.json();
-      } catch {
-        /* ignore */
-      }
-      const pwd = cleanPassword(body.password || "");
-      if (!pwd || !bearerMatches(`Bearer ${pwd}`, secret)) return unauthorized();
+    if (await ownerSignInRateLimited(env, request)) {
+      return json({ error: "Too many failed sign-ins. Try again in a few minutes." }, 429);
     }
-    return jsonWithOwnerCookie(request, env, { ok: true, via: "password" });
+    let body = {};
+    try {
+      body = await request.json();
+    } catch {
+      /* ignore */
+    }
+    const pwd = cleanPassword(body.password || "");
+    const result = await verifyOwnerSignInPassword(env, pwd);
+    if (!result.ok) {
+      // Also allow Authorization: Bearer <machine token> as non-UI fallback.
+      const secret = env.OWNER_API_TOKEN || env.UPLOAD_SECRET || "";
+      if (secret && bearerMatches(request.headers.get("Authorization"), secret)) {
+        await clearOwnerSignInFailures(env, request);
+        return jsonWithOwnerCookie(request, env, { ok: true, via: "machine-fallback" });
+      }
+      await recordOwnerSignInFailure(env, request);
+      if (!(await ownerPasswordConfigured(env))) {
+        return json({
+          error: "Owner Password is not set yet. Open your one-time setup link to choose a Password.",
+        }, 401);
+      }
+      return json({ error: "Wrong Password." }, 401);
+    }
+    await clearOwnerSignInFailures(env, request);
+    return jsonWithOwnerCookie(request, env, { ok: true, via: result.via });
   }
 
   if (path === "/api/owner/session/logout" && request.method === "POST") {
@@ -846,6 +924,69 @@ async function handleOwnerPasskeyRoutes(request, env, url) {
       ownerSessionClearCookieHeader({ secure: cookieSecureForRequest(request) }),
     );
     return new Response(JSON.stringify({ ok: true }), { status: 200, headers });
+  }
+
+  if (path === "/api/owner/setup" && request.method === "POST") {
+    let body = {};
+    try {
+      body = await request.json();
+    } catch {
+      return json({ error: "Expected JSON body." }, 400);
+    }
+    const check = validateOwnerPassword(body.password);
+    if (!check.ok) return json({ error: check.error }, 400);
+    const peek = await peekOwnerSetupToken(env, body.token);
+    if (!peek.ok) return json({ error: peek.error }, 400);
+    try {
+      await setOwnerPassword(env, check.password);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Could not set Password.";
+      return json({ error: message }, 400);
+    }
+    const consumed = await consumeOwnerSetupToken(env, body.token);
+    if (!consumed.ok) {
+      // Password was set; treat as success if token raced.
+      return jsonWithOwnerCookie(request, env, {
+        ok: true,
+        via: "setup",
+        passwordConfigured: true,
+      });
+    }
+    await clearOwnerSignInFailures(env, request);
+    return jsonWithOwnerCookie(request, env, {
+      ok: true,
+      via: "setup",
+      passwordConfigured: true,
+    });
+  }
+
+  if (path === "/api/owner/password" && request.method === "POST") {
+    if (!(await ownerAuthorized(request, env))) return unauthorized();
+    let body = {};
+    try {
+      body = await request.json();
+    } catch {
+      return json({ error: "Expected JSON body." }, 400);
+    }
+    const configured = await ownerPasswordConfigured(env);
+    if (configured) {
+      const current = cleanPassword(body.currentPassword || body.current || "");
+      if (!(await verifyHumanOwnerPassword(env, current))) {
+        // Allow machine Bearer holder to change without human current password.
+        const secret = env.OWNER_API_TOKEN || env.UPLOAD_SECRET || "";
+        const machineOk = Boolean(
+          secret && bearerMatches(request.headers.get("Authorization"), secret),
+        );
+        if (!machineOk) return json({ error: "Current Password is wrong." }, 401);
+      }
+    }
+    try {
+      await setOwnerPassword(env, body.password || body.newPassword);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Could not change Password.";
+      return json({ error: message }, 400);
+    }
+    return jsonWithOwnerCookie(request, env, { ok: true, passwordConfigured: true });
   }
 
   if (path === "/api/owner/passkeys" && request.method === "GET") {
@@ -863,8 +1004,8 @@ async function handleOwnerPasskeyRoutes(request, env, url) {
 
   if (path === "/api/owner/passkeys/register/options" && request.method === "POST") {
     if (!(await ownerAuthorized(request, env))) return unauthorized();
-    if (!(env.OWNER_API_TOKEN || env.UPLOAD_SECRET)) {
-      return json({ error: "Passkeys require OWNER_API_TOKEN." }, 400);
+    if (!(await ownerGateRequired(env))) {
+      return json({ error: "Passkeys require owner auth to be enabled." }, 400);
     }
     const existing = await listOwnerPasskeys(env);
     const options = await buildRegistrationOptions(env, request, existing);
@@ -913,8 +1054,8 @@ async function handleOwnerPasskeyRoutes(request, env, url) {
   }
 
   if (path === "/api/owner/passkeys/login/options" && request.method === "POST") {
-    if (!(env.OWNER_API_TOKEN || env.UPLOAD_SECRET)) {
-      return json({ error: "Passkeys require OWNER_API_TOKEN." }, 400);
+    if (!(await ownerGateRequired(env))) {
+      return json({ error: "Passkeys require owner auth to be enabled." }, 400);
     }
     const existing = await listOwnerPasskeys(env);
     if (!existing.length) return json({ error: "No passkeys registered yet." }, 404);
@@ -923,8 +1064,8 @@ async function handleOwnerPasskeyRoutes(request, env, url) {
   }
 
   if (path === "/api/owner/passkeys/login/verify" && request.method === "POST") {
-    if (!(env.OWNER_API_TOKEN || env.UPLOAD_SECRET)) {
-      return json({ error: "Passkeys require OWNER_API_TOKEN." }, 400);
+    if (!(await ownerGateRequired(env))) {
+      return json({ error: "Passkeys require owner auth to be enabled." }, 400);
     }
     let body;
     try {
@@ -1060,6 +1201,25 @@ async function ensureDb(env) {
       challenge TEXT NOT NULL UNIQUE,
       purpose TEXT NOT NULL,
       expires_at TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    )
+  `).run();
+  await env.DB.prepare(`
+    CREATE TABLE IF NOT EXISTS owner_account (
+      id TEXT PRIMARY KEY,
+      password_hash TEXT NOT NULL,
+      password_salt TEXT NOT NULL,
+      password_iters INTEGER NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    )
+  `).run();
+  await env.DB.prepare(`
+    CREATE TABLE IF NOT EXISTS owner_setup_tokens (
+      id TEXT PRIMARY KEY,
+      token_hash TEXT NOT NULL UNIQUE,
+      expires_at TEXT NOT NULL,
+      used_at TEXT,
       created_at TEXT NOT NULL
     )
   `).run();
