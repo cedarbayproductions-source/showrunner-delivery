@@ -17,7 +17,7 @@ try {
   assert.match(home, /Drop files here/);
   assert.match(home, /Title \(optional\)/);
   assert.match(home, /id="share-password"/);
-  assert.match(home, /Share password \(optional\)/);
+  assert.match(home, /Share password for recipients \(optional\)|Share password \(optional\)/);
   assert.match(home, /id="home-copy-share"/);
   assert.match(home, /Defaults to the first filename/);
   assert.match(home, /titleFromFilename/);

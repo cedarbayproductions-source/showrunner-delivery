@@ -12,7 +12,7 @@ function sleep(ms) {
 
 function isTransientUploadError(err) {
   const msg = String(err && err.message ? err.message : err || "");
-  if (/wrong password|unauthorized|not found|invalid part|missing uploadid|empty part/i.test(msg)) {
+  if (/wrong password|owner password rejected|unauthorized|not found|invalid part|missing uploadid|empty part/i.test(msg)) {
     return false;
   }
   return /network error|timeout|timed out|HTTP 5\\d\\d|failed \\(5\\d\\d\\)|failed \\(429\\)|failed \\(408\\)|429|408|fetch failed|connection|ECONNRESET|temporarily/i.test(msg);
@@ -46,8 +46,9 @@ function putPartOnce(partUrl, slice, authHeader, onProgress) {
       let body = {};
       try { body = JSON.parse(xhr.responseText || "{}"); } catch { /* ignore */ }
       if (xhr.status >= 200 && xhr.status < 300) resolve(body);
-      else if (xhr.status === 401) reject(new Error("Wrong password."));
-      else {
+      else if (xhr.status === 401) {
+        reject(new Error("Owner Password rejected. Use Sign in above — not the share password."));
+      } else {
         const detail = body.error || body.message || "";
         reject(new Error(detail || ("Part failed (" + xhr.status + ").")));
       }
@@ -209,7 +210,7 @@ async function uploadFileMultipart({
 /** Node-testable twin of the browser transient-error predicate. */
 export function isTransientUploadError(err) {
   const msg = String(err && err.message ? err.message : err || "");
-  if (/wrong password|unauthorized|not found|invalid part|missing uploadid|empty part/i.test(msg)) {
+  if (/wrong password|owner password rejected|unauthorized|not found|invalid part|missing uploadid|empty part/i.test(msg)) {
     return false;
   }
   return /network error|timeout|timed out|HTTP 5\d\d|failed \(5\d\d\)|failed \(429\)|failed \(408\)|429|408|fetch failed|connection|ECONNRESET|temporarily/i.test(msg);

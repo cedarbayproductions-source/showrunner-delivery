@@ -1,7 +1,9 @@
 import { escapeHtml, formatBytes, PART_SIZE } from "./ids.js";
 import { multipartBrowserHelpersSource } from "./multipart-browser.js";
+import { ownerAuthBrowserHelpersSource } from "./owner-auth-browser.js";
 
 const MULTIPART_HELPERS = multipartBrowserHelpersSource();
+const OWNER_AUTH_HELPERS = ownerAuthBrowserHelpersSource();
 
 const THEME_CSS = `
   :root {
@@ -192,6 +194,17 @@ const THEME_CSS = `
   .hint { margin: 0; color: var(--muted); font-size: 0.9rem; }
   .error { margin: 0; color: var(--err); font-size: 0.92rem; min-height: 1.2em; }
   .ok { color: var(--ok); }
+  .signin-row {
+    display: grid;
+    gap: 10px;
+  }
+  @media (min-width: 520px) {
+    .signin-row.actions { grid-template-columns: 1fr 1fr; }
+  }
+  .signin-status {
+    margin: 8px 0 0;
+    font-size: 0.9rem;
+  }
   .stat {
     display: flex;
     flex-wrap: wrap;
@@ -290,9 +303,15 @@ export function ownerHomePage({ deliveries = [], ownerSecretRequired = false } =
     ? `<p class="section-label">Sign in</p>
        <div class="stack" style="margin-bottom:18px">
          <div>
-           <label class="field-label" for="owner-password">Password</label>
-           <input class="field" id="owner-password" type="password" autocomplete="current-password" placeholder="Password">
-           <p class="hint">Saved in this browser only.</p>
+           <label class="field-label" for="owner-password">Owner password</label>
+           <input class="field" id="owner-password" type="password" autocomplete="current-password" placeholder="Owner password" spellcheck="false">
+           <p class="signin-status hint" id="owner-signin-status">Not signed in</p>
+           <p class="error" id="owner-signin-error"></p>
+           <p class="hint">Required to upload. Separate from the optional share password below. Saved in this browser only after Verify succeeds.</p>
+         </div>
+         <div class="actions row signin-row">
+           <button type="button" class="btn btn-secondary" id="owner-password-verify">Verify</button>
+           <button type="button" class="btn btn-secondary" id="owner-password-clear">Clear saved</button>
          </div>
        </div>
        <hr class="rule">`
@@ -314,37 +333,9 @@ const shareInput = document.getElementById("home-share-url");
 const copyBtn = document.getElementById("home-copy-share");
 const manageLink = document.getElementById("home-manage");
 
+${OWNER_AUTH_HELPERS}
 ${MULTIPART_HELPERS}
 
-function ownerHeaders(json = true) {
-  const headers = {};
-  if (json) headers["content-type"] = "application/json";
-  if (!secretRequired) return headers;
-  const secret = (document.getElementById("owner-password")?.value || localStorage.getItem("srDeliverySecret") || "").trim();
-  if (secret) {
-    headers.Authorization = "Bearer " + secret;
-    localStorage.setItem("srDeliverySecret", secret);
-  }
-  return headers;
-}
-
-function getAuthHeader() {
-  return ownerHeaders(false).Authorization || "";
-}
-
-function humanOwnerError(message) {
-  const raw = String(message || "");
-  if (/^unauthorized$/i.test(raw) || /HTTP 401/.test(raw)) return "Wrong password.";
-  return raw || "Something went wrong.";
-}
-
-async function readJson(res) {
-  const text = await res.text();
-  let body = {};
-  try { body = JSON.parse(text || "{}"); } catch { /* ignore */ }
-  if (!res.ok) throw new Error(humanOwnerError(body.error || ("HTTP " + res.status)));
-  return body;
-}
 
 function formatBytesClient(n) {
   const bytes = Number(n) || 0;
@@ -404,11 +395,16 @@ async function handleFiles(fileListLike) {
   if (!files.length || busy) return;
   busy = true;
   if (errEl) errEl.textContent = "";
+  const signinErr = document.getElementById("owner-signin-error");
+  if (signinErr) signinErr.textContent = "";
   if (doneBox) doneBox.hidden = true;
   fileList.innerHTML = "";
   setOverallProgress(2);
 
   try {
+    if (statusEl) statusEl.textContent = secretRequired ? "Checking owner Password…" : "Starting…";
+    await ensureOwnerSignedIn();
+
     const prints = files.map(filePrint).sort().join("|");
     const active = loadActive();
     const canResume = Boolean(
@@ -429,6 +425,7 @@ async function handleFiles(fileListLike) {
     } else {
       if (statusEl) statusEl.textContent = "Creating delivery…";
       const titleInput = (document.getElementById("title")?.value || "").trim();
+      // Share password is only for recipients — never used as Bearer.
       const sharePassword = document.getElementById("share-password")?.value || "";
       const title = titleInput || titleFromFilename(files[0].name);
       const created = await fetch("/api/deliveries", {
@@ -485,10 +482,14 @@ async function handleFiles(fileListLike) {
     }
     if (doneBox) doneBox.hidden = false;
   } catch (error) {
-    const reason = humanOwnerError(error.message) || "Upload failed.";
-    if (errEl) errEl.textContent = reason;
-    if (statusEl) {
-      statusEl.textContent = reason + " — drop the same files again to resume (multipart kept).";
+    if (isOwnerAuthError(error)) {
+      promptOwnerPasswordAfterAuthFailure(errEl, statusEl);
+    } else {
+      const reason = humanOwnerError(error.message) || "Upload failed.";
+      if (errEl) errEl.textContent = reason;
+      if (statusEl) {
+        statusEl.textContent = reason + " — drop the same files again to resume (multipart kept).";
+      }
     }
   } finally {
     busy = false;
@@ -524,9 +525,7 @@ copyBtn?.addEventListener("click", async () => {
   }
 });
 
-const saved = localStorage.getItem("srDeliverySecret");
-const passwordInput = document.getElementById("owner-password");
-if (saved && passwordInput) passwordInput.value = saved;
+initOwnerPasswordField();
 `;
 
   return shell({
@@ -545,8 +544,9 @@ if (saved && passwordInput) passwordInput.value = saved;
           <input class="field" id="title" name="title" maxlength="160" placeholder="Defaults to the first filename">
         </div>
         <div>
-          <label class="field-label" for="share-password">Share password (optional)</label>
-          <input class="field" id="share-password" name="share-password" type="password" autocomplete="new-password" maxlength="200" placeholder="Recipients must enter this">
+          <label class="field-label" for="share-password">Share password for recipients (optional)</label>
+          <input class="field" id="share-password" name="share-password" type="password" autocomplete="new-password" maxlength="200" placeholder="Recipients must enter this" spellcheck="false">
+          <p class="hint">Not the owner Password. Leave blank for an open download link.</p>
         </div>
         <div class="drop" id="home-drop" role="button" tabindex="0">
           <strong>Drop files here</strong>
@@ -604,9 +604,15 @@ export function ownerDeliveryPage({ delivery, files = [], ownerSecretRequired = 
     ? `<p class="section-label">Sign in</p>
       <div class="stack" style="margin-bottom:18px">
         <div>
-          <label class="field-label" for="owner-password">Password</label>
-          <input class="field" id="owner-password" type="password" autocomplete="current-password" placeholder="Password">
-          <p class="hint">Saved in this browser only.</p>
+          <label class="field-label" for="owner-password">Owner password</label>
+          <input class="field" id="owner-password" type="password" autocomplete="current-password" placeholder="Owner password" spellcheck="false">
+          <p class="signin-status hint" id="owner-signin-status">Not signed in</p>
+          <p class="error" id="owner-signin-error"></p>
+          <p class="hint">Required to upload or delete. Saved in this browser only after Verify succeeds.</p>
+        </div>
+        <div class="actions row signin-row">
+          <button type="button" class="btn btn-secondary" id="owner-password-verify">Verify</button>
+          <button type="button" class="btn btn-secondary" id="owner-password-clear">Clear saved</button>
         </div>
       </div>
       <hr class="rule">`
@@ -625,41 +631,8 @@ const statusEl = document.getElementById("upload-status");
 const errEl = document.getElementById("upload-error");
 const deleteBtn = document.getElementById("delete-delivery");
 
+${OWNER_AUTH_HELPERS}
 ${MULTIPART_HELPERS}
-
-function humanOwnerError(message) {
-  const raw = String(message || "");
-  if (/^unauthorized$/i.test(raw) || /HTTP 401/.test(raw)) return "Wrong password.";
-  return raw || "Something went wrong.";
-}
-
-function ownerHeaders(json = true) {
-  const headers = {};
-  if (json) headers["content-type"] = "application/json";
-  if (!secretRequired) return headers;
-  const secret = (document.getElementById("owner-password")?.value || localStorage.getItem("srDeliverySecret") || "").trim();
-  if (secret) {
-    headers.Authorization = "Bearer " + secret;
-    localStorage.setItem("srDeliverySecret", secret);
-  }
-  return headers;
-}
-
-function getAuthHeader() {
-  return ownerHeaders(false).Authorization || "";
-}
-
-async function readJson(res) {
-  const text = await res.text();
-  let body = {};
-  try { body = JSON.parse(text || "{}"); } catch { /* ignore */ }
-  if (!res.ok) throw new Error(humanOwnerError(body.error || ("HTTP " + res.status)));
-  return body;
-}
-
-const saved = localStorage.getItem("srDeliverySecret");
-const passwordInput = document.getElementById("owner-password");
-if (saved && passwordInput) passwordInput.value = saved;
 
 function addUploadRow(file) {
   const li = document.createElement("li");
@@ -695,6 +668,15 @@ async function handleFiles(fileListLike) {
   const files = [...fileListLike];
   if (!files.length) return;
   if (errEl) errEl.textContent = "";
+  const signinErr = document.getElementById("owner-signin-error");
+  if (signinErr) signinErr.textContent = "";
+  try {
+    if (statusEl) statusEl.textContent = secretRequired ? "Checking owner Password…" : "Starting…";
+    await ensureOwnerSignedIn();
+  } catch (error) {
+    promptOwnerPasswordAfterAuthFailure(errEl, statusEl);
+    return;
+  }
   if (statusEl) statusEl.textContent = "Uploading " + files.length + " file" + (files.length === 1 ? "" : "s") + "…";
   for (const file of files) {
     const row = addUploadRow(file);
@@ -718,10 +700,14 @@ async function handleFiles(fileListLike) {
       row.setProgress(100);
       row.setSub(formatBytesClient(file.size) + " · Ready");
     } catch (error) {
-      const reason = humanOwnerError(error.message) || "Upload failed.";
-      if (errEl) errEl.textContent = file.name + ": " + reason;
-      if (statusEl) {
-        statusEl.textContent = reason + " — drop the same files again to resume (multipart kept).";
+      if (isOwnerAuthError(error)) {
+        promptOwnerPasswordAfterAuthFailure(errEl, statusEl);
+      } else {
+        const reason = humanOwnerError(error.message) || "Upload failed.";
+        if (errEl) errEl.textContent = file.name + ": " + reason;
+        if (statusEl) {
+          statusEl.textContent = reason + " — drop the same files again to resume (multipart kept).";
+        }
       }
       return;
     }
@@ -756,6 +742,7 @@ deleteBtn?.addEventListener("click", async () => {
   if (!confirm("Delete this delivery and all files? This cannot be undone.")) return;
   deleteBtn.disabled = true;
   try {
+    await ensureOwnerSignedIn();
     await fetch("/o/" + deliveryId + "/delete", {
       method: "POST",
       headers: ownerHeaders(true),
@@ -763,10 +750,13 @@ deleteBtn?.addEventListener("click", async () => {
     }).then(readJson);
     location.href = "/";
   } catch (error) {
-    if (errEl) errEl.textContent = humanOwnerError(error.message) || "Delete failed.";
+    if (isOwnerAuthError(error)) promptOwnerPasswordAfterAuthFailure(errEl, statusEl);
+    else if (errEl) errEl.textContent = humanOwnerError(error.message) || "Delete failed.";
     deleteBtn.disabled = false;
   }
 });
+
+initOwnerPasswordField();
 `;
 
   return shell({

@@ -54,7 +54,7 @@ async function startDemoWithSecret() {
     assert.doesNotMatch(html, /Owner secret/i);
     assert.doesNotMatch(html, /for="owner-password"/);
     // Share password still present on home upload form
-    assert.match(html, /Share password \(optional\)/i);
+    assert.match(html, /Share password for recipients \(optional\)/i);
     assert.match(html, /id="home-drop"/);
   } finally {
     stop();
@@ -67,14 +67,17 @@ async function startDemoWithSecret() {
   try {
     const home = await fetch(base + "/").then((r) => r.text());
     assert.match(home, /for="owner-password"/);
-    assert.match(home, />Password</);
+    assert.match(home, /Owner password/);
     assert.match(home, /Saved in this browser only/);
+    assert.match(home, /id="owner-signin-status"/);
+    assert.match(home, /Not signed in/);
     assert.doesNotMatch(home, /Owner secret/i);
     assert.doesNotMatch(home, /Bearer gate/i);
     assert.doesNotMatch(home, /placeholder="UPLOAD_SECRET"/);
-    assert.match(home, /localStorage\.getItem\("srDeliverySecret"\)/);
-    assert.match(home, /localStorage\.setItem\("srDeliverySecret"/);
-    assert.match(home, /Wrong password/);
+    assert.match(home, /localStorage\.getItem\(OWNER_SECRET_KEY\)|srDeliverySecret/);
+    assert.match(home, /rememberOwnerPassword|setItem\(OWNER_SECRET_KEY/);
+    assert.match(home, /Owner Password rejected/);
+    assert.doesNotMatch(home, />Wrong password\.</);
 
     // Create with wrong password
     const bad = await fetch(base + "/api/deliveries", {
@@ -100,9 +103,10 @@ async function startDemoWithSecret() {
 
     const owner = await fetch(base + "/o/" + created.id).then((r) => r.text());
     assert.match(owner, /for="owner-password"/);
-    assert.match(owner, />Password</);
+    assert.match(owner, /Owner password/);
     assert.doesNotMatch(owner, /Owner secret/i);
-    assert.match(owner, /srDeliverySecret/);
+    assert.match(owner, /srDeliverySecret|OWNER_SECRET_KEY/);
+    assert.match(owner, /ensureOwnerSignedIn/);
   } finally {
     stop();
   }
